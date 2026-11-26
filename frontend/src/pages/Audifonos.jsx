@@ -5,19 +5,102 @@ import { supabase } from '../config/supabase';
 import { usePermisos } from '../hooks/usePermisos';
 import ModalAudifono from '../components/Audifonos/ModalAudifono';
 
+const IconoVer = () => (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+    </svg>
+);
+
+const IconoEditar = () => (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+    </svg>
+);
+
+const IconoEliminar = () => (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+    </svg>
+);
+
+const IconoBuscar = () => (
+    <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 104.5 4.5a7.5 7.5 0 0012.15 12.15z" />
+    </svg>
+);
+
+function agruparAudifonosPorPar(items) {
+    const grupos = new Map();
+
+    items.forEach((item) => {
+        const claveGrupo = [
+            item.paciente_id || item.paciente,
+            item.modelo || '',
+            item.tipo_operacion || '',
+            item.modalidad_entrega || '',
+            item.tipo || '',
+            item.fechaEntrega || '',
+            (item.estado || '').toLowerCase()
+        ].join('|');
+
+        if (!grupos.has(claveGrupo)) {
+            grupos.set(claveGrupo, [item]);
+        } else {
+            grupos.get(claveGrupo).push(item);
+        }
+    });
+
+    const resultado = [];
+
+    grupos.forEach((listaGrupo) => {
+        const oidosPresentes = listaGrupo.map(g => (g.oido || '').toLowerCase());
+        const tieneDerecho = oidosPresentes.includes('derecho');
+        const tieneIzquierdo = oidosPresentes.includes('izquierdo');
+
+        if (listaGrupo.length >= 2 && tieneDerecho && tieneIzquierdo) {
+            const regDer = listaGrupo.find(g => (g.oido || '').toLowerCase() === 'derecho');
+            const regIzq = listaGrupo.find(g => (g.oido || '').toLowerCase() === 'izquierdo');
+            const principal = regDer || listaGrupo[0];
+            const todosIds = listaGrupo.map(g => g.id);
+
+            resultado.push({
+                ...principal,
+                oido: 'Ambos (Derecho / Izquierdo)',
+                serie: `${regDer?.serie || '-'} / ${regIzq?.serie || '-'}`,
+                serieDerecho: regDer?.serie || '',
+                serieIzquierdo: regIzq?.serie || '',
+                idsAsociados: todosIds,
+                reparaciones: [
+                    ...(Array.isArray(regDer?.reparaciones) ? regDer.reparaciones : []),
+                    ...(Array.isArray(regIzq?.reparaciones) ? regIzq.reparaciones : [])
+                ]
+            });
+        } else {
+            listaGrupo.forEach((unico) => {
+                resultado.push({
+                    ...unico,
+                    idsAsociados: [unico.id]
+                });
+            });
+        }
+    });
+
+    return resultado;
+}
+
 const Audifonos = () => {
     const { tienePermiso, loadingPermisos } = usePermisos();
 
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [audifonoAEditar, setAudifonoAEditar] = useState(null);
     const [filtroEstado, setFiltroEstado] = useState('Todos');
+    const [busquedaPaciente, setBusquedaPaciente] = useState('');
     const [audifonos, setAudifonos] = useState([]);
 
-    // Estado para el modal de visualización de detalles completos
     const [audifonoSeleccionado, setAudifonoSeleccionado] = useState(null);
     const [isModalVerOpen, setIsModalVerOpen] = useState(false);
 
-    // Cargar audífonos desde Supabase al montar el componente
     const fetchAudifonos = async () => {
         const { data, error } = await supabase
             .from('audifonos')
@@ -37,10 +120,10 @@ const Audifonos = () => {
         } else {
             const datosMapeados = (data || []).map(item => ({
                 ...item,
-                paciente: item.pacientes ? `${item.pacientes.nombre} ${item.pacientes.apellido}` : 'Sin asignar',
+                paciente: item.pacientes ? `${item.pacientes.apellido} ${item.pacientes.nombre}`.trim() : 'Sin asignar',
                 fechaEntrega: item.fecha_entrega ? item.fecha_entrega.split('T')[0] : ''
             }));
-            setAudifonos(datosMapeados);
+            setAudifonos(agruparAudifonosPorPar(datosMapeados));
         }
     };
 
@@ -80,7 +163,11 @@ const Audifonos = () => {
         setIsModalOpen(true);
     };
 
-    const handleDeleteClick = (id) => {
+    const handleDeleteClick = (item) => {
+        const ids = Array.isArray(item?.idsAsociados) && item.idsAsociados.length > 0
+            ? item.idsAsociados
+            : [item?.id].filter(Boolean);
+
         if (loadingPermisos) {
             toast.loading('Cargando permisos, por favor espera...');
             return;
@@ -100,7 +187,9 @@ const Audifonos = () => {
 
         Swal.fire({
             title: '¿Estás seguro?',
-            text: '¿Estás seguro de eliminar este audífono?',
+            text: ids.length > 1
+                ? '¿Estás seguro de eliminar este registro (ambos oídos asociados)?'
+                : '¿Estás seguro de eliminar este audífono?',
             icon: 'warning',
             showCancelButton: true,
             confirmButtonColor: '#c86d51',
@@ -117,12 +206,12 @@ const Audifonos = () => {
                 const { error } = await supabase
                     .from('audifonos')
                     .delete()
-                    .eq('id', id);
+                    .in('id', ids);
 
                 if (error) {
-                    Swal.fire('Error', 'No se pudo eliminar el audífono', 'error');
+                    Swal.fire('Error', `No se pudo eliminar el audífono: ${error.message}`, 'error');
                 } else {
-                    setAudifonos(audifonos.filter(a => a.id !== id));
+                    await fetchAudifonos();
                     Swal.fire('Eliminado', 'El audífono ha sido eliminado', 'success');
                 }
             }
@@ -130,51 +219,138 @@ const Audifonos = () => {
     };
 
     const handleSaveAudifono = async (nuevoAudifono) => {
-        const objetoParaBD = {
+        const estadoNormalizado = nuevoAudifono.estado
+            ? String(nuevoAudifono.estado).toLowerCase().trim()
+            : 'pendiente';
+
+        const oidoNormalizado = nuevoAudifono.oido
+            ? String(nuevoAudifono.oido).toLowerCase().trim()
+            : '';
+
+        const fechaIso = nuevoAudifono.fechaEntrega
+            ? new Date(`${String(nuevoAudifono.fechaEntrega).split('T')[0]}T12:00:00`).toISOString()
+            : null;
+
+        const baseRegistro = {
             paciente_id: nuevoAudifono.paciente_id || null,
             modelo: nuevoAudifono.modelo,
             tipo_operacion: nuevoAudifono.tipo_operacion,
             modalidad_entrega: nuevoAudifono.modalidad_entrega || null,
             tipo: nuevoAudifono.tipo,
-            serie: nuevoAudifono.serie,
-            oido: nuevoAudifono.oido,
-            estado: nuevoAudifono.estado ? nuevoAudifono.estado.toLowerCase().trim() : 'pendiente',
-            fecha_entrega: nuevoAudifono.fechaEntrega ? new Date(nuevoAudifono.fechaEntrega).toISOString() : null,
+            estado: estadoNormalizado,
+            fecha_entrega: fechaIso,
             reparaciones: nuevoAudifono.reparaciones || []
         };
 
         if (audifonoAEditar) {
-            const { error } = await supabase
-                .from('audifonos')
-                .update(objetoParaBD)
-                .eq('id', audifonoAEditar.id);
+            const idsEdit = Array.isArray(audifonoAEditar.idsAsociados) && audifonoAEditar.idsAsociados.length > 0
+                ? audifonoAEditar.idsAsociados
+                : [audifonoAEditar.id];
 
-            if (error) {
-                console.error('Error al actualizar:', error.message);
-                Swal.fire('Error', 'No se pudo actualizar el registro', 'error');
-                return;
+            if (idsEdit.length > 1 && oidoNormalizado === 'ambos' && (nuevoAudifono.serieDerecho || nuevoAudifono.serieIzquierdo)) {
+                const [id1, id2] = idsEdit;
+                const res1 = await supabase
+                    .from('audifonos')
+                    .update({ ...baseRegistro, oido: 'derecho', serie: (nuevoAudifono.serieDerecho || '').trim() })
+                    .eq('id', id1)
+                    .select();
+                const res2 = await supabase
+                    .from('audifonos')
+                    .update({ ...baseRegistro, oido: 'izquierdo', serie: (nuevoAudifono.serieIzquierdo || '').trim() })
+                    .eq('id', id2)
+                    .select();
+
+                if (res1.error || res2.error) {
+                    const msg = res1.error?.message || res2.error?.message;
+                    Swal.fire('Error', `No se pudo actualizar el registro: ${msg}`, 'error');
+                    return false;
+                }
+            } else {
+                const { data, error } = await supabase
+                    .from('audifonos')
+                    .update({
+                        ...baseRegistro,
+                        serie: nuevoAudifono.serie,
+                        oido: oidoNormalizado
+                    })
+                    .eq('id', audifonoAEditar.id)
+                    .select();
+
+                if (error) {
+                    console.error('Error al actualizar:', error.message);
+                    Swal.fire('Error', `No se pudo actualizar el registro: ${error.message}`, 'error');
+                    return false;
+                }
+
+                if (!data || data.length === 0) {
+                    Swal.fire('Aviso', 'No se modificó ningún registro en la base de datos. Verifique permisos o el ID del audífono.', 'warning');
+                    return false;
+                }
             }
         } else {
+            const registrosAInsertar =
+                oidoNormalizado === 'ambos' && (nuevoAudifono.serieDerecho || nuevoAudifono.serieIzquierdo)
+                    ? [
+                        {
+                            ...baseRegistro,
+                            oido: 'derecho',
+                            serie: (nuevoAudifono.serieDerecho || '').trim()
+                        },
+                        {
+                            ...baseRegistro,
+                            oido: 'izquierdo',
+                            serie: (nuevoAudifono.serieIzquierdo || '').trim()
+                        }
+                    ]
+                    : [
+                        {
+                            ...baseRegistro,
+                            oido: oidoNormalizado,
+                            serie: nuevoAudifono.serie
+                        }
+                    ];
+
             const { error } = await supabase
                 .from('audifonos')
-                .insert([objetoParaBD]);
+                .insert(registrosAInsertar)
+                .select();
 
             if (error) {
                 console.error('Error al insertar:', error.message);
-                Swal.fire('Error', 'No se pudo guardar el registro en la base de datos', 'error');
-                return;
+                Swal.fire('Error', `No se pudo guardar el registro en la base de datos: ${error.message}`, 'error');
+                return false;
             }
         }
 
-        fetchAudifonos();
+        await fetchAudifonos();
         setAudifonoAEditar(null);
         setIsModalOpen(false);
         Swal.fire('¡Éxito!', 'El audífono se guardó correctamente', 'success');
+        return true;
     };
 
-    const audifonosFiltrados = filtroEstado === 'Todos' 
-        ? audifonos 
-        : audifonos.filter(a => a.estado && a.estado.toLowerCase() === filtroEstado.toLowerCase());
+    const terminoBusqueda = busquedaPaciente.trim().toLowerCase();
+
+    const audifonosFiltrados = audifonos.filter((a) => {
+        const coincideEstado = filtroEstado === 'Todos'
+            ? true
+            : Boolean(a.estado && a.estado.toLowerCase() === filtroEstado.toLowerCase());
+
+        if (!coincideEstado) return false;
+        if (!terminoBusqueda) return true;
+
+        const apellidoNombre = (a.paciente || '').toLowerCase();
+        const dni = (a.pacientes?.dni || '').toString().toLowerCase();
+        const modelo = (a.modelo || '').toLowerCase();
+        const serie = (a.serie || '').toLowerCase();
+
+        return (
+            apellidoNombre.includes(terminoBusqueda) ||
+            dni.includes(terminoBusqueda) ||
+            modelo.includes(terminoBusqueda) ||
+            serie.includes(terminoBusqueda)
+        );
+    });
 
     const getBadgeEstado = (estado) => {
         const estadoLower = estado ? estado.toLowerCase() : '';
@@ -192,14 +368,14 @@ const Audifonos = () => {
 
     return (
         <div className="space-y-6 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            {/* Encabezado y Botón */}
             <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h2 className="text-2xl font-semibold text-gray-800">Gestión de Audífonos</h2>
                     <p className="text-sm text-gray-500">Administra el estado, números de serie, entregas y reparaciones de audífonos.</p>
                 </div>
-                <button 
-                    onClick={() => { 
+                <button
+                    type="button"
+                    onClick={() => {
                         if (loadingPermisos) {
                             toast.loading('Cargando permisos, por favor espera...');
                             return;
@@ -208,8 +384,8 @@ const Audifonos = () => {
                             toast.error('No cuentas con permisos para cargar audífonos.');
                             return;
                         }
-                        setAudifonoAEditar(null); 
-                        setIsModalOpen(true); 
+                        setAudifonoAEditar(null);
+                        setIsModalOpen(true);
                     }}
                     disabled={loadingPermisos}
                     className="w-full sm:w-auto bg-terracota-500 hover:bg-terracota-600 text-white font-medium px-4 py-2 rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -218,31 +394,56 @@ const Audifonos = () => {
                 </button>
             </div>
 
-            {/* Pestañas de Filtrado por Estado */}
-            <div className="flex gap-2 border-b border-gray-200 pb-2 overflow-x-auto scrollbar-none">
-                {['Todos', 'Pendiente', 'Terminado', 'Entregado'].map((tab) => (
-                    <button
-                        key={tab}
-                        onClick={() => setFiltroEstado(tab)}
-                        className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                            filtroEstado === tab
-                                ? 'bg-terracota-500 text-white shadow-xs'
-                                : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
-                        }`}
-                    >
-                        {tab === 'Todos' ? 'Todos' : `${tab}s`}
-                    </button>
-                ))}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-200 pb-3">
+                <div className="flex gap-2 overflow-x-auto scrollbar-none">
+                    {['Todos', 'Pendiente', 'Terminado', 'Entregado'].map((tab) => (
+                        <button
+                            key={tab}
+                            type="button"
+                            onClick={() => setFiltroEstado(tab)}
+                            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                                filtroEstado === tab
+                                    ? 'bg-terracota-500 text-white shadow-xs'
+                                    : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
+                            }`}
+                        >
+                            {tab === 'Todos' ? 'Todos' : `${tab}s`}
+                        </button>
+                    ))}
+                </div>
+
+                <div className="relative w-full sm:w-72">
+                    <span className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
+                        <IconoBuscar />
+                    </span>
+                    <input
+                        type="text"
+                        value={busquedaPaciente}
+                        onChange={(e) => setBusquedaPaciente(e.target.value)}
+                        placeholder="Buscar por apellido, DNI o serie..."
+                        aria-label="Buscar paciente por apellido"
+                        className="w-full pl-9 pr-8 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-terracota-500 text-gray-700 placeholder-gray-400"
+                    />
+                    {busquedaPaciente && (
+                        <button
+                            type="button"
+                            onClick={() => setBusquedaPaciente('')}
+                            className="absolute inset-y-0 right-2.5 flex items-center text-gray-400 hover:text-gray-600 cursor-pointer text-base leading-none"
+                            title="Limpiar búsqueda"
+                            aria-label="Limpiar búsqueda"
+                        >
+                            &times;
+                        </button>
+                    )}
+                </div>
             </div>
 
-            {/* Contenedor Principal */}
             <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
                 {audifonosFiltrados.length > 0 ? (
                     <>
-                        {/* Versión Tarjetas para Móviles */}
                         <div className="grid grid-cols-1 gap-4 p-4 md:hidden">
                             {audifonosFiltrados.map((item, index) => (
-                                <div key={item.id} className="bg-gray-50/60 border border-gray-200 rounded-xl p-4 space-y-3 shadow-xs">
+                                <div key={item.idsAsociados ? item.idsAsociados.join('-') : item.id} className="bg-gray-50/60 border border-gray-200 rounded-xl p-4 space-y-3 shadow-xs">
                                     <div className="flex justify-between items-start gap-2">
                                         <div>
                                             <span className="text-xs text-gray-400 font-medium">#{index + 1}</span>
@@ -267,30 +468,38 @@ const Audifonos = () => {
                                     </div>
 
                                     <div className="flex justify-end gap-2 pt-3 border-t border-gray-200/60">
-                                        <button 
+                                        <button
+                                            type="button"
                                             onClick={() => { setAudifonoSeleccionado(item); setIsModalVerOpen(true); }}
-                                            className="text-terracota-600 hover:text-terracota-700 font-medium text-sm px-3 py-1 bg-terracota-50 border border-terracota-200 rounded-lg shadow-xs cursor-pointer"
+                                            className="inline-flex items-center justify-center p-2 text-terracota-600 hover:text-terracota-700 hover:bg-terracota-100/70 bg-terracota-50 border border-terracota-200 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                                            title="Ver detalle"
+                                            aria-label="Ver detalle"
                                         >
-                                            Ver
+                                            <IconoVer />
                                         </button>
-                                        <button 
-                                            onClick={() => handleEditClick(item)} 
-                                            className="text-gray-700 hover:text-gray-900 font-medium text-sm px-3 py-1 bg-white border border-gray-200 rounded-lg shadow-xs cursor-pointer"
+                                        <button
+                                            type="button"
+                                            onClick={() => handleEditClick(item)}
+                                            className="inline-flex items-center justify-center p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 bg-white border border-gray-200 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                                            title="Editar"
+                                            aria-label="Editar"
                                         >
-                                            Editar
+                                            <IconoEditar />
                                         </button>
-                                        <button 
-                                            onClick={() => handleDeleteClick(item.id)} 
-                                            className="text-red-600 hover:text-red-800 font-medium text-sm px-3 py-1 bg-white border border-red-100 rounded-lg shadow-xs cursor-pointer"
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeleteClick(item)}
+                                            className="inline-flex items-center justify-center p-2 text-red-600 hover:text-red-700 hover:bg-red-50 bg-white border border-red-200 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                                            title="Eliminar"
+                                            aria-label="Eliminar"
                                         >
-                                            Eliminar
+                                            <IconoEliminar />
                                         </button>
                                     </div>
                                 </div>
                             ))}
                         </div>
 
-                        {/* Versión Tabla Tradicional para Escritorio */}
                         <div className="hidden md:block overflow-x-auto">
                             <table className="w-full text-left border-collapse">
                                 <thead>
@@ -308,7 +517,7 @@ const Audifonos = () => {
                                 </thead>
                                 <tbody className="divide-y divide-gray-100 text-sm">
                                     {audifonosFiltrados.map((item, index) => (
-                                        <tr key={item.id} className="hover:bg-gray-50/50 transition-colors">
+                                        <tr key={item.idsAsociados ? item.idsAsociados.join('-') : item.id} className="hover:bg-gray-50/50 transition-colors">
                                             <td className="py-4 px-6 text-gray-500">{index + 1}</td>
                                             <td className="py-4 px-6 font-medium text-gray-800">{item.paciente}</td>
                                             <td className="py-4 px-6 font-medium text-gray-800">{item.modelo}</td>
@@ -333,28 +542,36 @@ const Audifonos = () => {
                                                     {item.estado}
                                                 </span>
                                             </td>
-                                            <td className="py-4 px-6 text-end space-x-2">
-                                                <button 
-                                                    onClick={() => { setAudifonoSeleccionado(item); setIsModalVerOpen(true); }}
-                                                    className="text-terracota-600 hover:text-terracota-800 font-medium cursor-pointer p-1 bg-terracota-50 px-2.5 py-1 rounded-lg border border-terracota-200"
-                                                    title="Ver información completa"
-                                                >
-                                                    Ver
-                                                </button>
-                                                <button 
-                                                    onClick={() => handleEditClick(item)} 
-                                                    className="text-gray-600 hover:text-gray-900 font-medium cursor-pointer p-1" 
-                                                    title="Editar"
-                                                >
-                                                    Editar
-                                                </button>
-                                                <button 
-                                                    onClick={() => handleDeleteClick(item.id)} 
-                                                    className="text-red-600 hover:text-red-800 font-medium cursor-pointer p-1" 
-                                                    title="Eliminar"
-                                                >
-                                                    Eliminar
-                                                </button>
+                                            <td className="py-4 px-6 text-end whitespace-nowrap">
+                                                <div className="inline-flex items-center justify-end gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setAudifonoSeleccionado(item); setIsModalVerOpen(true); }}
+                                                        className="inline-flex items-center justify-center p-2 text-terracota-600 hover:text-terracota-800 hover:bg-terracota-100/70 bg-terracota-50 border border-terracota-200 rounded-lg transition-colors cursor-pointer"
+                                                        title="Ver información completa"
+                                                        aria-label="Ver información completa"
+                                                    >
+                                                        <IconoVer />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleEditClick(item)}
+                                                        className="inline-flex items-center justify-center p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-gray-200 rounded-lg transition-colors cursor-pointer"
+                                                        title="Editar"
+                                                        aria-label="Editar"
+                                                    >
+                                                        <IconoEditar />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDeleteClick(item)}
+                                                        className="inline-flex items-center justify-center p-2 text-red-600 hover:text-red-800 hover:bg-red-50 border border-red-200 rounded-lg transition-colors cursor-pointer"
+                                                        title="Eliminar"
+                                                        aria-label="Eliminar"
+                                                    >
+                                                        <IconoEliminar />
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
                                     ))}
@@ -364,26 +581,27 @@ const Audifonos = () => {
                     </>
                 ) : (
                     <div className="text-center py-12 text-gray-400 px-4">
-                        No hay audífonos registrados en esta sección.
+                        {terminoBusqueda
+                            ? `No se encontraron audífonos que coincidan con "${busquedaPaciente}".`
+                            : 'No hay audífonos registrados en esta sección.'}
                     </div>
                 )}
             </div>
 
-            {/* Modal de Creación / Edición */}
-            <ModalAudifono 
-                isOpen={isModalOpen} 
-                onClose={() => setIsModalOpen(false)} 
+            <ModalAudifono
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
                 onSave={handleSaveAudifono}
                 audifonoAEditar={audifonoAEditar}
-            /> 
+            />
 
-            {/* MODAL DE VISUALIZACIÓN DE DETALLES Y LABORATORIO */}
             {isModalVerOpen && audifonoSeleccionado && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto">
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-gray-100 my-auto animate-in fade-in zoom-in duration-200">
                         <div className="flex justify-between items-center px-5 py-4 border-b border-gray-100 bg-terracota-500 text-white">
                             <h3 className="text-base font-bold">Detalle del Dispositivo / Audífono</h3>
-                            <button 
+                            <button
+                                type="button"
                                 onClick={() => setIsModalVerOpen(false)}
                                 className="text-white/80 hover:text-white font-bold text-xl cursor-pointer"
                             >
@@ -405,7 +623,7 @@ const Audifonos = () => {
                                 <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
                                     <span className="text-[10px] font-bold text-gray-400 uppercase">Tipo de Operación</span>
                                     <p className="font-medium text-terracota-600">
-                                        {audifonoSeleccionado.tipo_operacion} 
+                                        {audifonoSeleccionado.tipo_operacion}
                                         {audifonoSeleccionado.modalidad_entrega ? ` (${audifonoSeleccionado.modalidad_entrega})` : ''}
                                     </p>
                                 </div>
@@ -437,7 +655,6 @@ const Audifonos = () => {
                                 </div>
                             </div>
 
-                            {/* HISTORIAL DE REPARACIONES / LABORATORIO */}
                             <div className="border-t border-gray-200 pt-3 space-y-2">
                                 <h4 className="font-bold text-gray-800 text-xs uppercase tracking-wider">
                                     🛠️ Historial de Envíos a Laboratorio ({audifonoSeleccionado.reparaciones?.length || 0})
@@ -466,7 +683,8 @@ const Audifonos = () => {
                         </div>
 
                         <div className="bg-gray-50 px-5 py-3 border-t border-gray-100 flex justify-end">
-                            <button 
+                            <button
+                                type="button"
                                 onClick={() => setIsModalVerOpen(false)}
                                 className="bg-gray-800 hover:bg-gray-700 text-white px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
                             >

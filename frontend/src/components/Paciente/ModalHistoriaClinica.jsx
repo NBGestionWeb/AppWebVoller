@@ -2,12 +2,42 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../config/supabase.js';
 import { usePermisos } from '../../hooks/usePermisos';
 
+function obtenerFechaLocalHoy() {
+    const ahora = new Date();
+    const anio = ahora.getFullYear();
+    const mes = String(ahora.getMonth() + 1).padStart(2, '0');
+    const dia = String(ahora.getDate()).padStart(2, '0');
+    return `${anio}-${mes}-${dia}`;
+}
+
+function extraerListaPdfs(datosAudiologia) {
+    if (!datosAudiologia || typeof datosAudiologia !== 'object') return [];
+    const rutas = [];
+    if (Array.isArray(datosAudiologia.pdf_paths)) {
+        datosAudiologia.pdf_paths.forEach((item) => {
+            if (!item) return;
+            if (typeof item === 'string') {
+                rutas.push({ path: item, nombre: item.split('_').slice(2).join('_') || item });
+            } else if (typeof item === 'object' && item.path) {
+                rutas.push({ path: item.path, nombre: item.nombre || item.path.split('_').slice(2).join('_') || item.path });
+            }
+        });
+    }
+    if (rutas.length === 0 && datosAudiologia.pdf_path) {
+        const p = datosAudiologia.pdf_path;
+        rutas.push({ path: p, nombre: p.split('_').slice(2).join('_') || p });
+    }
+    return rutas;
+}
+
 function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
     const { tienePermiso, loadingPermisos } = usePermisos();
 
     const [historias, setHistorias] = useState([]);
     const [profesionales, setProfesionales] = useState([]);
+    const [audifonosPaciente, setAudifonosPaciente] = useState([]);
     const [audifonosInfo, setAudifonosInfo] = useState(null);
+    const [mostrarDetalleAudifonos, setMostrarDetalleAudifonos] = useState(false);
     const [laboratorioCount, setLaboratorioCount] = useState(0);
 
     const [loading, setLoading] = useState(false);
@@ -15,28 +45,24 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
     const [error, setError] = useState('');
     const [exito, setExito] = useState('');
 
-    // Estado para la vista: 'lista' o 'nuevo'
     const [vista, setVista] = useState('lista');
-
-    // Estado para saber si estamos editando una consulta existente
     const [consultaAEditar, setConsultaAEditar] = useState(null);
-
-    // Estado para confirmar eliminación
     const [idAEliminar, setIdAEliminar] = useState(null);
 
-    // Filtros de búsqueda por rango de fechas (Desde / Hasta)
     const [filtroDesde, setFiltroDesde] = useState('');
     const [filtroHasta, setFiltroHasta] = useState('');
 
-    // Formulario de nueva consulta o edición
+    const [pdfsExistentes, setPdfsExistentes] = useState([]);
+
     const [formData, setFormData] = useState({
+        fecha_consulta: obtenerFechaLocalHoy(),
         profesional_id: '',
         motivo_consulta: '',
         antecedentes: '',
         examen_fisico: '',
         observaciones: '',
         es_audiologia: false,
-        archivo_pdf: null
+        archivos_pdf: []
     });
 
     useEffect(() => {
@@ -44,21 +70,35 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
             cargarHistorias();
             cargarProfesionales();
             cargarDatosPacienteAdicionales();
+            setMostrarDetalleAudifonos(false);
             setVista('lista');
             limpiarFormulario();
         }
     }, [isOpen, paciente]);
 
+    const formatearFechaCorta = (valorFecha) => {
+        if (!valorFecha) return 'N/D';
+        const fechaStr = String(valorFecha).split('T')[0];
+        const partes = fechaStr.split('-');
+        if (partes.length === 3) {
+            const [anio, mes, dia] = partes;
+            return `${dia}/${mes}/${anio}`;
+        }
+        return fechaStr;
+    };
+
     const limpiarFormulario = () => {
         setConsultaAEditar(null);
+        setPdfsExistentes([]);
         setFormData({
+            fecha_consulta: obtenerFechaLocalHoy(),
             profesional_id: '',
             motivo_consulta: '',
             antecedentes: '',
             examen_fisico: '',
             observaciones: '',
             es_audiologia: false,
-            archivo_pdf: null
+            archivos_pdf: []
         });
         setError('');
         setExito('');
@@ -77,7 +117,6 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                 .order('fecha_consulta', { ascending: false });
 
             if (error) throw error;
-            // Inicializamos cada historia con su acordeón de detalle cerrado por defecto
             const historiasConExpand = (data || []).map(h => ({ ...h, expandido: false }));
             setHistorias(historiasConExpand);
         } catch (err) {
@@ -103,25 +142,33 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
 
     const cargarDatosPacienteAdicionales = async () => {
         try {
-            const { data: audifonosData } = await supabase
+            const { data: audifonosData, error: errAud } = await supabase
                 .from('audifonos')
                 .select('*')
                 .eq('paciente_id', paciente.id)
-                .order('created_at', { ascending: false })
-                .limit(1);
+                .order('created_at', { ascending: false });
 
-            if (audifonosData && audifonosData.length > 0) {
-                setAudifonosInfo(audifonosData[0]);
+            if (errAud) throw errAud;
+
+            const listaAud = audifonosData || [];
+            setAudifonosPaciente(listaAud);
+            setAudifonosInfo(listaAud.length > 0 ? listaAud[0] : null);
+
+            const totalReparaciones = listaAud.reduce((acc, aud) => {
+                const reps = Array.isArray(aud.reparaciones) ? aud.reparaciones.length : 0;
+                return acc + reps;
+            }, 0);
+
+            if (totalReparaciones > 0) {
+                setLaboratorioCount(totalReparaciones);
             } else {
-                setAudifonosInfo(null);
+                const { count: labCount } = await supabase
+                    .from('laboratorio')
+                    .select('*', { count: 'exact', head: true })
+                    .eq('paciente_id', paciente.id);
+
+                setLaboratorioCount(labCount || 0);
             }
-
-            const { count: labCount } = await supabase
-                .from('laboratorio')
-                .select('*', { count: 'exact', head: true })
-                .eq('paciente_id', paciente.id);
-
-            setLaboratorioCount(labCount || 0);
         } catch (err) {
             console.error('Error al cargar datos adicionales del paciente:', err.message);
         }
@@ -130,9 +177,10 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
     const handleChange = (e) => {
         const { name, value, type, checked, files } = e.target;
         if (type === 'file') {
+            const nuevosArchivos = files ? Array.from(files) : [];
             setFormData(prev => ({
                 ...prev,
-                [name]: files[0] || null
+                [name]: [...(prev[name] || []), ...nuevosArchivos]
             }));
         } else {
             setFormData(prev => ({
@@ -142,21 +190,38 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
         }
     };
 
+    const quitarArchivoNuevo = (index) => {
+        setFormData(prev => ({
+            ...prev,
+            archivos_pdf: (prev.archivos_pdf || []).filter((_, idx) => idx !== index)
+        }));
+    };
+
+    const quitarPdfExistente = (index) => {
+        setPdfsExistentes(prev => prev.filter((_, idx) => idx !== index));
+    };
+
     const handleEditarClick = (historia) => {
         if (!tienePermiso('edicion_eliminacion_historias_clinicas')) {
             alert('No cuentas con permisos para editar historias clínicas.');
             return;
         }
 
+        const fechaConsultaInput = historia.fecha_consulta
+            ? String(historia.fecha_consulta).split('T')[0]
+            : obtenerFechaLocalHoy();
+
         setConsultaAEditar(historia);
+        setPdfsExistentes(extraerListaPdfs(historia.datos_audiologia));
         setFormData({
+            fecha_consulta: fechaConsultaInput,
             profesional_id: historia.profesional_id || '',
             motivo_consulta: historia.motivo_consulta || '',
             antecedentes: historia.antecedentes || '',
             examen_fisico: historia.examen_fisico || '',
             observaciones: historia.observaciones || '',
             es_audiologia: historia.es_audiologia || false,
-            archivo_pdf: null
+            archivos_pdf: []
         });
         setVista('nuevo');
     };
@@ -182,6 +247,25 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
         setHistorias(prev => prev.map(h => h.id === id ? { ...h, expandido: !h.expandido } : h));
     };
 
+    const construirFechaConsultaIso = (fechaStr, fechaOriginalIso) => {
+        const baseFecha = fechaStr || obtenerFechaLocalHoy();
+        let parteHora = '12:00:00';
+
+        if (fechaOriginalIso && String(fechaOriginalIso).includes('T')) {
+            const horaOriginal = String(fechaOriginalIso).split('T')[1] || '';
+            const hhmmss = horaOriginal.split('.')[0].replace('Z', '');
+            if (/^\d{2}:\d{2}(:\d{2})?$/.test(hhmmss)) {
+                parteHora = hhmmss.length === 5 ? `${hhmmss}:00` : hhmmss;
+            }
+        }
+
+        const fechaLocalConHora = new Date(`${baseFecha}T${parteHora}`);
+        if (!Number.isNaN(fechaLocalConHora.getTime())) {
+            return fechaLocalConHora.toISOString();
+        }
+        return `${baseFecha}T${parteHora}`;
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError('');
@@ -196,26 +280,37 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
         setGuardando(true);
 
         try {
-            let pdfPath = consultaAEditar?.datos_audiologia?.pdf_path || null;
+            const pdfsSubidos = [...pdfsExistentes];
 
-            if (formData.archivo_pdf) {
-                const archivo = formData.archivo_pdf;
-                const nombreArchivo = `${paciente.id}_${Date.now()}_${archivo.name}`;
-                
-                const { error: uploadError } = await supabase.storage
-                    .from('estudios-clinicos')
-                    .upload(nombreArchivo, archivo);
+            if (formData.es_audiologia && Array.isArray(formData.archivos_pdf) && formData.archivos_pdf.length > 0) {
+                for (let i = 0; i < formData.archivos_pdf.length; i += 1) {
+                    const archivo = formData.archivos_pdf[i];
+                    const nombreArchivo = `${paciente.id}_${Date.now()}_${i}_${archivo.name}`;
 
-                if (uploadError) throw uploadError;
-                pdfPath = nombreArchivo;
+                    const { error: uploadError } = await supabase.storage
+                        .from('estudios-clinicos')
+                        .upload(nombreArchivo, archivo);
+
+                    if (uploadError) throw uploadError;
+                    pdfsSubidos.push({ path: nombreArchivo, nombre: archivo.name });
+                }
             }
 
             let datosAudiologiaJson = null;
             if (formData.es_audiologia) {
-                datosAudiologiaJson = { pdf_path: pdfPath };
+                datosAudiologiaJson = {
+                    pdf_path: pdfsSubidos.length > 0 ? pdfsSubidos[0].path : null,
+                    pdf_paths: pdfsSubidos
+                };
             }
 
+            const fechaConsultaIso = construirFechaConsultaIso(
+                formData.fecha_consulta,
+                consultaAEditar?.fecha_consulta
+            );
+
             const payload = {
+                fecha_consulta: fechaConsultaIso,
                 profesional_id: formData.profesional_id || null,
                 motivo_consulta: formData.motivo_consulta,
                 antecedentes: formData.antecedentes,
@@ -291,11 +386,13 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
 
     if (!isOpen || !paciente) return null;
 
+    const modalidadMostrada = audifonosInfo?.modalidad_entrega || audifonosInfo?.tipo_operacion || 'Particular';
+    const fechaMostrada = formatearFechaCorta(audifonosInfo?.fecha_entrega || audifonosInfo?.created_at);
+
     return (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto">
             <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl border border-gray-100 overflow-hidden my-auto max-h-[90vh] flex flex-col">
-                
-                {/* Modal de confirmación de eliminación */}
+
                 {idAEliminar && (
                     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
                         <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 p-6 max-w-sm w-full text-center space-y-4">
@@ -307,14 +404,14 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                 <p className="text-xs text-gray-500">Esta acción eliminará permanentemente este registro de la historia clínica.</p>
                             </div>
                             <div className="flex flex-col sm:flex-row gap-2 pt-2">
-                                <button 
+                                <button
                                     type="button"
                                     onClick={() => setIdAEliminar(null)}
                                     className="w-full sm:flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
                                 >
                                     Cancelar
                                 </button>
-                                <button 
+                                <button
                                     type="button"
                                     onClick={confirmarEliminar}
                                     style={{ backgroundColor: '#C05621', color: '#FFFFFF' }}
@@ -327,13 +424,13 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                     </div>
                 )}
 
-                {/* Cabecera */}
                 <div className="bg-terracota-500 px-4 sm:px-6 py-3.5 sm:py-4 flex justify-between items-center text-white shrink-0">
                     <div>
                         <h3 className="text-base sm:text-lg font-bold">Historia Clínica - Paciente</h3>
                         <p className="text-xs text-white/80">{paciente.nombre} {paciente.apellido} (DNI: {paciente.dni})</p>
                     </div>
-                    <button 
+                    <button
+                        type="button"
                         onClick={onClose}
                         className="text-white/80 hover:text-white text-2xl font-bold cursor-pointer p-1 leading-none shrink-0"
                     >
@@ -342,19 +439,30 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                 </div>
 
                 <div className="p-4 sm:p-6 overflow-y-auto text-sm flex-1 space-y-5">
-                    
+
                     {/* Tarjeta de Resumen General del Paciente */}
                     <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
                         <div className="space-y-1">
                             <span className="font-bold text-gray-400 uppercase text-[10px] block">Estado de Audífonos</span>
                             {audifonosInfo ? (
-                                <div>
-                                    <p className="font-semibold text-emerald-700">Sí posee (Adquirido)</p>
-                                    <p className="text-gray-600 text-[11px]">Modalidad: <span className="font-medium uppercase">{audifonosInfo.modalidad || 'Particular'}</span></p>
-                                    <p className="text-gray-500 text-[10px]">Fecha: {audifonosInfo.created_at ? audifonosInfo.created_at.split('T')[0] : 'N/D'}</p>
+                                <div className="space-y-1">
+                                    <p className="font-semibold text-emerald-700">
+                                        Sí posee ({audifonosPaciente.length} {audifonosPaciente.length === 1 ? 'equipo' : 'equipos'})
+                                    </p>
+                                    <p className="text-gray-600 text-[11px]">
+                                        Modalidad: <span className="font-medium uppercase">{modalidadMostrada}</span>
+                                    </p>
+                                    <p className="text-gray-500 text-[10px]">Fecha: {fechaMostrada}</p>
+                                    <button
+                                        type="button"
+                                        onClick={() => setMostrarDetalleAudifonos(prev => !prev)}
+                                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-terracota-600 hover:text-terracota-700 underline cursor-pointer"
+                                    >
+                                        {mostrarDetalleAudifonos ? 'Ocultar audífonos e historial' : 'Ver audífonos e historial'}
+                                    </button>
                                 </div>
                             ) : (
-                                <p className="text-gray-500 italic">No registra audífonos adquiridos.</p>
+                                <p className="text-gray-500 italic">No registra audífonos cargados.</p>
                             )}
                         </div>
 
@@ -375,29 +483,94 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                         </div>
                     </div>
 
+                    {mostrarDetalleAudifonos && audifonosPaciente.length > 0 && (
+                        <div className="bg-amber-50/40 border border-amber-200 rounded-2xl p-4 space-y-3 text-xs">
+                            <div className="flex justify-between items-center border-b border-amber-200/80 pb-2">
+                                <h4 className="font-bold text-amber-950 uppercase text-[11px] tracking-wider">
+                                    Audífonos e Historial del Paciente ({audifonosPaciente.length})
+                                </h4>
+                                <button
+                                    type="button"
+                                    onClick={() => setMostrarDetalleAudifonos(false)}
+                                    className="text-amber-800 hover:underline font-semibold cursor-pointer text-[11px]"
+                                >
+                                    Cerrar panel
+                                </button>
+                            </div>
+
+                            <div className="space-y-3">
+                                {audifonosPaciente.map((aud, idx) => (
+                                    <div key={aud.id || idx} className="bg-white border border-gray-200 rounded-xl p-3.5 space-y-2 shadow-2xs">
+                                        <div className="flex flex-wrap justify-between items-start gap-2">
+                                            <div>
+                                                <p className="font-bold text-gray-800 text-sm">{aud.modelo || 'Modelo no especificado'}</p>
+                                                <p className="text-[11px] text-gray-600">
+                                                    Tipo: <span className="font-semibold">{aud.tipo || '-'}</span> | Serie: <span className="font-mono">{aud.serie || '-'}</span> | Oído: <span className="capitalize">{aud.oido || '-'}</span>
+                                                </p>
+                                            </div>
+                                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold capitalize bg-gray-100 text-gray-700 border border-gray-200">
+                                                {aud.estado || 'pendiente'}
+                                            </span>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-gray-600 pt-1 border-t border-gray-100">
+                                            <div>
+                                                <span className="text-gray-400">Operación: </span>
+                                                <span className="font-semibold text-terracota-600">{aud.tipo_operacion || '-'}</span>
+                                            </div>
+                                            <div>
+                                                <span className="text-gray-400">Modalidad: </span>
+                                                <span className="font-medium text-gray-800">{aud.modalidad_entrega || 'Particular'}</span>
+                                            </div>
+                                            <div>
+                                                <span className="text-gray-400">Fecha: </span>
+                                                <span className="font-medium text-gray-800">{formatearFechaCorta(aud.fecha_entrega || aud.created_at)}</span>
+                                            </div>
+                                        </div>
+
+                                        {Array.isArray(aud.reparaciones) && aud.reparaciones.length > 0 && (
+                                            <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-2.5 space-y-1.5 mt-2">
+                                                <p className="font-bold text-amber-900 text-[11px]">
+                                                    Historial de Laboratorio / Envíos ({aud.reparaciones.length})
+                                                </p>
+                                                {aud.reparaciones.map((rep, rIdx) => (
+                                                    <div key={rIdx} className="text-[11px] text-gray-700 border-t border-amber-200/60 pt-1.5 first:border-t-0 first:pt-0">
+                                                        <span className="font-semibold">#{rIdx + 1}</span> — Envío: {formatearFechaCorta(rep.fecha_envio)} | Devolución: {rep.fecha_devolucion ? formatearFechaCorta(rep.fecha_devolucion) : 'Pendiente'} | {rep.informe || 'Sin informe'} {rep.costo ? `($${rep.costo})` : ''}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Barra de Navegación Interna y Filtros por Rango de Fechas */}
                     <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center pb-2 gap-3 border-b border-gray-100">
                         <div className="flex flex-wrap gap-2 w-full lg:w-auto">
-                            <button 
+                            <button
+                                type="button"
                                 onClick={() => setVista('lista')}
                                 className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer text-center ${
-                                    vista === 'lista' 
-                                        ? 'bg-terracota-500 text-white shadow-xs' 
+                                    vista === 'lista'
+                                        ? 'bg-terracota-500 text-white shadow-xs'
                                         : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                                 }`}
                             >
                                 Historial de Consultas ({historias.length})
                             </button>
-                            
+
                             {!loadingPermisos && tienePermiso('carga_historias_clinicas') && (
-                                <button 
+                                <button
+                                    type="button"
                                     onClick={() => {
                                         limpiarFormulario();
                                         setVista('nuevo');
                                     }}
                                     className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer text-center ${
-                                        vista === 'nuevo' 
-                                            ? 'bg-terracota-500 text-white shadow-xs' 
+                                        vista === 'nuevo'
+                                            ? 'bg-terracota-500 text-white shadow-xs'
                                             : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                                     }`}
                                 >
@@ -409,21 +582,22 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                         {vista === 'lista' && (
                             <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto bg-gray-50 p-2 rounded-xl border border-gray-200">
                                 <span className="text-xs text-gray-500 font-medium">Desde:</span>
-                                <input 
+                                <input
                                     type="date"
                                     value={filtroDesde}
                                     onChange={(e) => setFiltroDesde(e.target.value)}
                                     className="px-2 py-1 border border-gray-300 rounded-lg text-xs outline-none bg-white"
                                 />
                                 <span className="text-xs text-gray-500 font-medium">Hasta:</span>
-                                <input 
+                                <input
                                     type="date"
                                     value={filtroHasta}
                                     onChange={(e) => setFiltroHasta(e.target.value)}
                                     className="px-2 py-1 border border-gray-300 rounded-lg text-xs outline-none bg-white"
                                 />
-                               {(filtroDesde || filtroHasta) && (
-                                    <button 
+                                {(filtroDesde || filtroHasta) && (
+                                    <button
+                                        type="button"
                                         onClick={() => { setFiltroDesde(''); setFiltroHasta(''); }}
                                         className="text-xs text-terracota-600 hover:underline cursor-pointer font-bold ml-1"
                                     >
@@ -449,10 +623,11 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                             ) : (
                                 <div className="space-y-4">
                                     {historiasFiltradas.map((h) => {
-                                        const fechaFormateada = new Date(h.fecha_consulta).toLocaleString('es-AR', { 
-                                            dateStyle: 'medium', 
-                                            timeStyle: 'short' 
+                                        const fechaFormateada = new Date(h.fecha_consulta).toLocaleString('es-AR', {
+                                            dateStyle: 'medium',
+                                            timeStyle: 'short'
                                         });
+                                        const pdfsConsulta = extraerListaPdfs(h.datos_audiologia);
 
                                         return (
                                             <div key={h.id} className="bg-gray-50 rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-2xs space-y-3 relative">
@@ -465,10 +640,10 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                                             {h.motivo_consulta || 'Sin motivo especificado'}
                                                         </h4>
                                                     </div>
-                                                    
+
                                                     <div className="flex items-center space-x-2 w-full sm:w-auto justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-gray-200/40">
-                                                        {/* Botón para Ver Detalle / PDF */}
-                                                        <button 
+                                                        <button
+                                                            type="button"
                                                             onClick={() => toggleExpandir(h.id)}
                                                             className="px-3 py-1.5 sm:py-1 bg-terracota-50 border border-terracota-200 hover:bg-terracota-100 text-terracota-700 rounded-lg text-xs font-bold shadow-2xs cursor-pointer transition-colors"
                                                         >
@@ -477,13 +652,15 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
 
                                                         {!loadingPermisos && tienePermiso('edicion_eliminacion_historias_clinicas') && (
                                                             <>
-                                                                <button 
+                                                                <button
+                                                                    type="button"
                                                                     onClick={() => handleEditarClick(h)}
                                                                     className="px-3 py-1.5 sm:py-1 bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 rounded-lg text-xs font-medium shadow-2xs cursor-pointer transition-colors"
                                                                 >
                                                                     Editar
                                                                 </button>
-                                                                <button 
+                                                                <button
+                                                                    type="button"
                                                                     onClick={() => setIdAEliminar(h.id)}
                                                                     className="px-3 py-1.5 sm:py-1 bg-red-50 border border-red-200 hover:bg-red-100 text-red-600 rounded-lg text-xs font-medium shadow-2xs cursor-pointer transition-colors"
                                                                 >
@@ -497,7 +674,7 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                                 <div className="flex flex-wrap items-center gap-2 pt-1">
                                                     {h.es_audiologia && (
                                                         <span className="bg-teal-100 text-teal-800 px-2.5 py-1 rounded-full text-xs font-semibold">
-                                                            Estudio de Audiología
+                                                            Estudio de Audiología {pdfsConsulta.length > 0 ? `(${pdfsConsulta.length} PDF)` : ''}
                                                         </span>
                                                     )}
                                                     <span className="bg-white px-3 py-1 rounded-lg border border-gray-200 text-xs font-medium text-gray-700">
@@ -506,7 +683,6 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                                     </span>
                                                 </div>
 
-                                                {/* CONTENIDO DESPLEGABLE (INFORMACIÓN DETALLADA Y PDF) */}
                                                 {h.expandido && (
                                                     <div className="space-y-3 pt-2 border-t border-gray-200/60 animate-fadeIn">
                                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
@@ -521,19 +697,30 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                                             </div>
                                                         </div>
 
-                                                        {h.es_audiologia && h.datos_audiologia?.pdf_path && (
-                                                            <div className="bg-teal-50/50 p-3.5 rounded-xl border border-teal-100 text-xs flex items-center justify-between">
+                                                        {h.es_audiologia && pdfsConsulta.length > 0 && (
+                                                            <div className="bg-teal-50/50 p-3.5 rounded-xl border border-teal-100 text-xs space-y-2">
                                                                 <div>
-                                                                    <span className="font-bold text-teal-900 uppercase text-[10px] tracking-wider block">Estudio Adjunto</span>
-                                                                    <p className="text-teal-700 font-medium">Archivo PDF escaneado disponible</p>
+                                                                    <span className="font-bold text-teal-900 uppercase text-[10px] tracking-wider block">
+                                                                        Estudios Adjuntos ({pdfsConsulta.length})
+                                                                    </span>
+                                                                    <p className="text-teal-700 font-medium">Archivos PDF de audiometría disponibles</p>
                                                                 </div>
-                                                                <button 
-                                                                    type="button"
-                                                                    onClick={() => abrirPdfFirmado(h.datos_audiologia.pdf_path)}
-                                                                    className="bg-teal-600 hover:bg-teal-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-xs transition-colors cursor-pointer"
-                                                                >
-                                                                    Ver PDF 📄
-                                                                </button>
+                                                                <div className="space-y-2">
+                                                                    {pdfsConsulta.map((pdfItem, pIdx) => (
+                                                                        <div key={pIdx} className="bg-white/90 px-3 py-2 rounded-lg border border-teal-200/80 flex items-center justify-between gap-2">
+                                                                            <span className="text-gray-700 font-medium truncate">
+                                                                                {pIdx + 1}. {pdfItem.nombre}
+                                                                            </span>
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => abrirPdfFirmado(pdfItem.path)}
+                                                                                className="bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs shadow-2xs transition-colors cursor-pointer shrink-0"
+                                                                            >
+                                                                                Ver PDF 📄
+                                                                            </button>
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
                                                             </div>
                                                         )}
 
@@ -573,8 +760,8 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                     {consultaAEditar ? 'Editando Registro de Historia Clínica' : 'Registrando Nueva Consulta'}
                                 </span>
                                 {consultaAEditar && (
-                                    <button 
-                                        type="button" 
+                                    <button
+                                        type="button"
                                         onClick={limpiarFormulario}
                                         className="text-xs text-terracota-700 hover:underline cursor-pointer"
                                     >
@@ -583,10 +770,22 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                 )}
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-xl border border-gray-100">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-50 p-4 rounded-xl border border-gray-100">
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Fecha de Consulta *</label>
+                                    <input
+                                        type="date"
+                                        name="fecha_consulta"
+                                        value={formData.fecha_consulta}
+                                        onChange={handleChange}
+                                        required
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs bg-white outline-none focus:ring-2 focus:ring-terracota-500"
+                                    />
+                                </div>
+
                                 <div>
                                     <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Profesional Interviniente *</label>
-                                    <select 
+                                    <select
                                         name="profesional_id"
                                         value={formData.profesional_id}
                                         onChange={handleChange}
@@ -602,9 +801,9 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                     </select>
                                 </div>
 
-                                <div className="flex items-center pt-2 md:pt-5">
+                                <div className="flex items-center pt-1 md:pt-5">
                                     <label className="flex items-center space-x-3 cursor-pointer bg-white px-4 py-2.5 rounded-xl border border-gray-200 w-full shadow-2xs">
-                                        <input 
+                                        <input
                                             type="checkbox"
                                             name="es_audiologia"
                                             checked={formData.es_audiologia}
@@ -612,7 +811,7 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                             className="w-4 h-4 text-teal-600 rounded border-gray-300 focus:ring-teal-500 cursor-pointer"
                                         />
                                         <span className="font-semibold text-xs text-gray-800">
-                                            ¿Adjuntar estudio de Audiología (PDF)?
+                                            ¿Adjuntar estudios de Audiología (PDF)?
                                         </span>
                                     </label>
                                 </div>
@@ -620,8 +819,8 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
 
                             <div>
                                 <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Motivo de Consulta *</label>
-                                <input 
-                                    type="text" 
+                                <input
+                                    type="text"
                                     name="motivo_consulta"
                                     value={formData.motivo_consulta}
                                     onChange={handleChange}
@@ -634,7 +833,7 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Antecedentes</label>
-                                    <textarea 
+                                    <textarea
                                         name="antecedentes"
                                         value={formData.antecedentes}
                                         onChange={handleChange}
@@ -646,7 +845,7 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
 
                                 <div>
                                     <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Examen Físico / Complementario</label>
-                                    <textarea 
+                                    <textarea
                                         name="examen_fisico"
                                         value={formData.examen_fisico}
                                         onChange={handleChange}
@@ -657,24 +856,60 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                                 </div>
                             </div>
 
-                            {/* ADJUNTAR ARCHIVO PDF DE AUDIOLOGÍA */}
                             {formData.es_audiologia && (
-                                <div className="bg-teal-50/60 p-4 rounded-xl border border-teal-200 space-y-2 animate-fadeIn">
-                                    <h4 className="text-xs font-bold text-teal-900 uppercase tracking-wider">Adjuntar Estudio Escaneado (PDF)</h4>
-                                    <input 
+                                <div className="bg-teal-50/60 p-4 rounded-xl border border-teal-200 space-y-3 animate-fadeIn">
+                                    <h4 className="text-xs font-bold text-teal-900 uppercase tracking-wider">Adjuntar Estudios Escaneados (PDF)</h4>
+                                    <input
                                         type="file"
-                                        name="archivo_pdf"
+                                        name="archivos_pdf"
                                         accept="application/pdf"
+                                        multiple
                                         onChange={handleChange}
                                         className="w-full px-3 py-2 bg-white border border-teal-300 rounded-xl text-xs cursor-pointer file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-teal-600 file:text-white hover:file:bg-teal-700"
                                     />
-                                    <p className="text-[11px] text-teal-700 italic">Sube el archivo PDF con la audiometría / logoaudiometría escaneada del paciente.</p>
+                                    <p className="text-[11px] text-teal-700 italic">Podés seleccionar uno o varios archivos PDF (audiometrías, logoaudiometrías, etc.).</p>
+
+                                    {pdfsExistentes.length > 0 && (
+                                        <div className="space-y-1.5 pt-1">
+                                            <span className="text-[11px] font-bold text-teal-900 block">PDFs ya guardados:</span>
+                                            {pdfsExistentes.map((pdfItem, idx) => (
+                                                <div key={idx} className="flex items-center justify-between bg-white px-3 py-1.5 rounded-lg border border-teal-200 text-xs">
+                                                    <span className="text-gray-700 truncate">{pdfItem.nombre}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => quitarPdfExistente(idx)}
+                                                        className="text-red-600 hover:underline text-[11px] font-semibold cursor-pointer ml-2 shrink-0"
+                                                    >
+                                                        Quitar
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {formData.archivos_pdf.length > 0 && (
+                                        <div className="space-y-1.5 pt-1">
+                                            <span className="text-[11px] font-bold text-teal-900 block">Nuevos PDFs por subir ({formData.archivos_pdf.length}):</span>
+                                            {formData.archivos_pdf.map((fileItem, idx) => (
+                                                <div key={idx} className="flex items-center justify-between bg-white px-3 py-1.5 rounded-lg border border-teal-200 text-xs">
+                                                    <span className="text-gray-700 truncate">{fileItem.name}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => quitarArchivoNuevo(idx)}
+                                                        className="text-red-600 hover:underline text-[11px] font-semibold cursor-pointer ml-2 shrink-0"
+                                                    >
+                                                        Quitar
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             )}
 
                             <div>
                                 <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Observaciones / Conclusión / Tratamiento</label>
-                                <textarea 
+                                <textarea
                                     name="observaciones"
                                     value={formData.observaciones}
                                     onChange={handleChange}
@@ -685,14 +920,14 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                             </div>
 
                             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t border-gray-100">
-                                <button 
+                                <button
                                     type="button"
                                     onClick={() => setVista('lista')}
                                     className="w-full sm:w-auto px-4 py-2.5 sm:py-2 border border-gray-300 text-gray-700 rounded-xl text-xs font-semibold hover:bg-gray-50 transition-colors cursor-pointer text-center"
                                 >
                                     Cancelar
                                 </button>
-                                <button 
+                                <button
                                     type="submit"
                                     disabled={guardando}
                                     className="w-full sm:w-auto px-5 py-2.5 sm:py-2 bg-terracota-500 text-white rounded-xl text-xs font-semibold hover:bg-terracota-600 transition-colors shadow-sm cursor-pointer disabled:opacity-50 text-center"
@@ -705,9 +940,9 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
 
                 </div>
 
-                {/* Pie del Modal */}
                 <div className="bg-gray-50 px-4 sm:px-6 py-3 flex justify-end border-t border-gray-100 shrink-0">
-                    <button 
+                    <button
+                        type="button"
                         onClick={onClose}
                         className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-gray-800 text-white rounded-xl text-xs font-semibold hover:bg-gray-700 transition-colors cursor-pointer text-center"
                     >

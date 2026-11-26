@@ -4,7 +4,7 @@ import { usePermisos } from '../../hooks/usePermisos';
 
 function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEditar }) {
     const { tienePermiso, loadingPermisos } = usePermisos();
-    
+
     const [formData, setFormData] = useState({
         nombre: '',
         apellido: '',
@@ -16,14 +16,35 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
         direccion: '',
         obra_social: '',
         nro_afiliado: '',
-        derivado_por: '', 
+        derivado_por: '',
+        licenciada_atiende: '',
         contacto_emergencia: '',
         observaciones: '',
         estado: 'Activo'
     });
 
+    const [listaProfesionales, setListaProfesionales] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+
+    useEffect(() => {
+        if (isOpen) {
+            const fetchProfesionales = async () => {
+                const { data, error: errProf } = await supabase
+                    .from('profesionales')
+                    .select('id, nombre, apellido, especialidad, estado')
+                    .order('apellido');
+
+                if (errProf) {
+                    console.error('Error al cargar profesionales:', errProf.message);
+                } else {
+                    setListaProfesionales(data || []);
+                }
+            };
+            fetchProfesionales();
+            setError('');
+        }
+    }, [isOpen]);
 
     useEffect(() => {
         if (pacienteAEditar) {
@@ -39,6 +60,7 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                 obra_social: pacienteAEditar.obra_social || '',
                 nro_afiliado: pacienteAEditar.nro_afiliado || '',
                 derivado_por: pacienteAEditar.derivado_por || '',
+                licenciada_atiende: pacienteAEditar.licenciada_atiende || '',
                 contacto_emergencia: pacienteAEditar.contacto_emergencia || '',
                 observaciones: pacienteAEditar.observaciones || '',
                 estado: pacienteAEditar.estado || 'Activo'
@@ -56,6 +78,7 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                 obra_social: '',
                 nro_afiliado: '',
                 derivado_por: '',
+                licenciada_atiende: '',
                 contacto_emergencia: '',
                 observaciones: '',
                 estado: 'Activo'
@@ -77,7 +100,6 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
         e.preventDefault();
         setError('');
 
-        // Validación de permisos según la acción
         const permisoRequerido = pacienteAEditar ? 'edicion_paciente' : 'carga_paciente';
         if (!tienePermiso(permisoRequerido)) {
             setError('No tienes los permisos necesarios para realizar esta acción.');
@@ -95,7 +117,7 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                     .update(formData)
                     .eq('id', pacienteAEditar.id)
                     .select();
-                
+
                 data = response.data;
                 errorSupabase = response.error;
             } else {
@@ -103,7 +125,7 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                     .from('pacientes')
                     .insert([formData])
                     .select();
-                
+
                 data = response.data;
                 errorSupabase = response.error;
             }
@@ -126,20 +148,30 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
         }
     };
 
-    // Verificamos si el usuario actual tiene permitido ver el contenido de carga/edición
     const permisoNecesario = pacienteAEditar ? 'edicion_paciente' : 'carga_paciente';
     const autorizado = !loadingPermisos && tienePermiso(permisoNecesario);
+
+    const opcionesProfesionales = listaProfesionales
+        .filter(p => (p.estado || '').toLowerCase() === 'activo')
+        .map(p => ({
+            value: `${p.nombre} ${p.apellido}`,
+            label: `${p.nombre} ${p.apellido} (${p.especialidad || 'Profesional'})`
+        }));
+
+    const tieneValorPrevioEnOpciones =
+        !formData.licenciada_atiende ||
+        opcionesProfesionales.some(op => op.value === formData.licenciada_atiende);
 
     return (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">
             <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl border border-gray-100 overflow-hidden my-4 sm:my-8 flex flex-col max-h-[90vh]">
-                
+
                 {/* Header fijo */}
                 <div className="bg-terracota-500 px-4 sm:px-6 py-3.5 sm:py-4 flex justify-between items-center text-white shrink-0">
                     <h3 className="text-base sm:text-lg font-bold truncate pr-2">
                         {pacienteAEditar ? 'Editar Información del Paciente' : 'Registrar Nuevo Paciente'}
                     </h3>
-                    <button 
+                    <button
                         type="button"
                         onClick={onClose}
                         className="text-white/80 hover:text-white text-2xl font-bold cursor-pointer p-1 leading-none"
@@ -156,7 +188,7 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                         <div className="bg-red-50 border border-red-200 p-4 rounded-xl text-red-700 text-sm font-medium">
                             No cuentas con los permisos autorizados ({pacienteAEditar ? 'Edición de paciente' : 'Carga de paciente'}) para realizar esta operación.
                         </div>
-                        <button 
+                        <button
                             type="button"
                             onClick={onClose}
                             className="px-5 py-2 bg-gray-200 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-300 transition-colors cursor-pointer"
@@ -176,7 +208,7 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                         {/* Estado del Paciente */}
                         <div className="bg-gray-50 p-3.5 sm:p-4 rounded-xl border border-gray-100">
                             <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Estado del Paciente *</label>
-                            <select 
+                            <select
                                 name="estado"
                                 value={formData.estado}
                                 onChange={handleChange}
@@ -193,8 +225,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                                 <div>
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Nombre(s) *</label>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         name="nombre"
                                         value={formData.nombre}
                                         onChange={handleChange}
@@ -205,8 +237,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div>
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Apellido(s) *</label>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         name="apellido"
                                         value={formData.apellido}
                                         onChange={handleChange}
@@ -217,8 +249,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div>
                                     <label className="block text-xs font-medium text-gray-700 mb-1">DNI / Cédula *</label>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         name="dni"
                                         value={formData.dni}
                                         onChange={handleChange}
@@ -229,8 +261,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div>
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Fecha de Nacimiento</label>
-                                    <input 
-                                        type="date" 
+                                    <input
+                                        type="date"
                                         name="fecha_nacimiento"
                                         value={formData.fecha_nacimiento}
                                         onChange={handleChange}
@@ -239,7 +271,7 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div className="sm:col-span-2">
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Género / Sexo</label>
-                                    <select 
+                                    <select
                                         name="genero"
                                         value={formData.genero}
                                         onChange={handleChange}
@@ -262,8 +294,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                                 <div>
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Teléfono / Celular *</label>
-                                    <input 
-                                        type="tel" 
+                                    <input
+                                        type="tel"
                                         name="telefono"
                                         value={formData.telefono}
                                         onChange={handleChange}
@@ -274,8 +306,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div>
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Correo Electrónico</label>
-                                    <input 
-                                        type="email" 
+                                    <input
+                                        type="email"
                                         name="email"
                                         value={formData.email}
                                         onChange={handleChange}
@@ -285,8 +317,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div className="sm:col-span-2">
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Domicilio / Dirección</label>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         name="direccion"
                                         value={formData.direccion}
                                         onChange={handleChange}
@@ -305,8 +337,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                                 <div>
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Obra Social / Prepaga</label>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         name="obra_social"
                                         value={formData.obra_social}
                                         onChange={handleChange}
@@ -316,8 +348,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div>
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Número de Afiliado</label>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         name="nro_afiliado"
                                         value={formData.nro_afiliado}
                                         onChange={handleChange}
@@ -327,8 +359,8 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div className="sm:col-span-2">
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Derivado por</label>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         name="derivado_por"
                                         value={formData.derivado_por}
                                         onChange={handleChange}
@@ -337,9 +369,30 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                     />
                                 </div>
                                 <div className="sm:col-span-2">
+                                    <label className="block text-xs font-medium text-gray-700 mb-1">Con qué licenciada se atiende</label>
+                                    <select
+                                        name="licenciada_atiende"
+                                        value={formData.licenciada_atiende}
+                                        onChange={handleChange}
+                                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-terracota-500 outline-none text-sm bg-white"
+                                    >
+                                        <option value="">Seleccionar profesional...</option>
+                                        {!tieneValorPrevioEnOpciones && (
+                                            <option value={formData.licenciada_atiende}>
+                                                {formData.licenciada_atiende}
+                                            </option>
+                                        )}
+                                        {opcionesProfesionales.map(op => (
+                                            <option key={op.value} value={op.value}>
+                                                {op.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div className="sm:col-span-2">
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Contacto de Emergencia</label>
-                                    <input 
-                                        type="text" 
+                                    <input
+                                        type="text"
                                         name="contacto_emergencia"
                                         value={formData.contacto_emergencia}
                                         onChange={handleChange}
@@ -349,7 +402,7 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
                                 </div>
                                 <div className="sm:col-span-2">
                                     <label className="block text-xs font-medium text-gray-700 mb-1">Observaciones / Alergias / Antecedentes</label>
-                                    <textarea 
+                                    <textarea
                                         name="observaciones"
                                         value={formData.observaciones}
                                         onChange={handleChange}
@@ -363,14 +416,14 @@ function ModalNuevoPaciente({ isOpen, onClose, onPacienteGuardado, pacienteAEdit
 
                         {/* Botones de acción */}
                         <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-4 border-t border-gray-100">
-                            <button 
+                            <button
                                 type="button"
                                 onClick={onClose}
                                 className="w-full sm:w-auto px-4 py-2.5 border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors cursor-pointer"
                             >
                                 Cancelar
                             </button>
-                            <button 
+                            <button
                                 type="submit"
                                 disabled={loading}
                                 className="w-full sm:w-auto px-5 py-2.5 bg-terracota-500 text-white rounded-lg text-sm font-medium hover:bg-terracota-600 transition-colors shadow-sm cursor-pointer disabled:opacity-50"

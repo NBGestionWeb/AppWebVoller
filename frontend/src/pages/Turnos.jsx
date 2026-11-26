@@ -4,6 +4,14 @@ import { usePermisos } from '../hooks/usePermisos';
 import ModalNuevoTurno from '../components/Turnos/ModalNuevoTurno';
 import ModalDetalleTurno from '../components/Turnos/ModalDetalleTurno';
 
+function obtenerFechaLocalHoy() {
+    const ahora = new Date();
+    const anio = ahora.getFullYear();
+    const mes = String(ahora.getMonth() + 1).padStart(2, '0');
+    const dia = String(ahora.getDate()).padStart(2, '0');
+    return `${anio}-${mes}-${dia}`;
+}
+
 function Turnos() {
     const { tienePermiso, loadingPermisos } = usePermisos();
 
@@ -11,25 +19,19 @@ function Turnos() {
     const [profesionales, setProfesionales] = useState([]);
     const [disponibilidadesProfesionales, setDisponibilidadesProfesionales] = useState([]);
     const [licenciasProfesionales, setLicenciasProfesionales] = useState([]);
-    
-    // Estado para alternar la vista principal ('grilla' o 'listado')
+
     const [vistaActiva, setVistaActiva] = useState('grilla');
-    
-    // Subvista de la grilla ('dia', 'semana', 'mes')
     const [modoGrilla, setModoGrilla] = useState('dia');
-    
+
     const [subVistaListado, setSubVistaListado] = useState('hoy');
     const [busquedaDni, setBusquedaDni] = useState('');
     const [filtroProfesionalId, setFiltroProfesionalId] = useState('');
-    
-    // Fecha seleccionada para la grilla
-    const [fechaGrilla, setFechaGrilla] = useState(new Date().toISOString().split('T')[0]);
 
-    // Estados para el Modal de Día Completo en vista mes
+    const [fechaGrilla, setFechaGrilla] = useState(obtenerFechaLocalHoy());
+
     const [diaSeleccionadoModal, setDiaSeleccionadoModal] = useState(null);
     const [isModalDiaOpen, setIsModalDiaOpen] = useState(false);
 
-    // Estados para los modales de creación y detalle
     const [isModalNuevoOpen, setIsModalNuevoOpen] = useState(false);
     const [isModalDetalleOpen, setIsModalDetalleOpen] = useState(false);
     const [fechaSeleccionada, setFechaSeleccionada] = useState('');
@@ -82,24 +84,40 @@ function Turnos() {
     };
 
     const formatearFecha = (fechaISO) => {
-        if (!fechaISO) return "";
+        if (!fechaISO) return '';
         const fechaPart = fechaISO.split('T')[0];
-        const [año, mes, día] = fechaPart.split('-');
-        return `${día}/${mes}/${año}`;
+        const [anio, mes, dia] = fechaPart.split('-');
+        return `${dia}/${mes}/${anio}`;
+    };
+
+    const enviarWhatsApp = (t) => {
+        const telefono = t.pacientes?.telefono || '';
+        const fechaFormateada = formatearFecha(t.fecha_hora);
+        const horaFormateada = t.fecha_hora ? t.fecha_hora.split('T')[1]?.substring(0, 5) || '' : '';
+        const pacienteNombre = t.pacientes ? `${t.pacientes.nombre} ${t.pacientes.apellido}` : 'Paciente';
+        const mensaje = `Hola ${pacienteNombre}, te recordamos tu turno para el día ${fechaFormateada} a las ${horaFormateada}. ¿Confirmas tu asistencia?`;
+        window.open(`https://wa.me/${telefono}?text=${encodeURIComponent(mensaje)}`, '_blank');
     };
 
     const obtenerLunesDeLaSemana = (d) => {
         const [anio, mes, dia] = d.split('-');
-        const fecha = new Date(anio, Number(mes) - 1, Number(dia));
+        const fecha = new Date(Number(anio), Number(mes) - 1, Number(dia));
         const diaSemana = fecha.getDay();
         const diff = fecha.getDate() - diaSemana + (diaSemana === 0 ? -6 : 1);
-        return new Date(fecha.setDate(diff)).toISOString().split('T')[0];
+        const lunes = new Date(fecha.setDate(diff));
+        const y = lunes.getFullYear();
+        const m = String(lunes.getMonth() + 1).padStart(2, '0');
+        const day = String(lunes.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
     };
 
     const sumarDias = (fechaStr, dias) => {
         const [anio, mes, dia] = fechaStr.split('-');
-        const result = new Date(anio, Number(mes) - 1, Number(dia) + dias);
-        return result.toISOString().split('T')[0];
+        const result = new Date(Number(anio), Number(mes) - 1, Number(dia) + dias);
+        const y = result.getFullYear();
+        const m = String(result.getMonth() + 1).padStart(2, '0');
+        const day = String(result.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
     };
 
     const manejarNavegacion = (direccion) => {
@@ -114,7 +132,10 @@ function Turnos() {
             fechaObj.setMonth(fechaObj.getMonth() + direccion);
         }
 
-        setFechaGrilla(fechaObj.toISOString().split('T')[0]);
+        const y = fechaObj.getFullYear();
+        const m = String(fechaObj.getMonth() + 1).padStart(2, '0');
+        const day = String(fechaObj.getDate()).padStart(2, '0');
+        setFechaGrilla(`${y}-${m}-${day}`);
     };
 
     const horasGrilla = [
@@ -132,57 +153,30 @@ function Turnos() {
         return fechaHoraCelda < ahora;
     };
 
-    const obtenerProfesionalesDisponiblesParaHora = (fechaStr, horaStr) => {
+    const estaProfesionalDisponibleEnHora = (profId, fechaStr, horaStr) => {
         const diasNombres = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
         const [anio, mes, dia] = fechaStr.split('-');
-        const fechaObj = new Date(anio, Number(mes) - 1, Number(dia));
+        const fechaObj = new Date(Number(anio), Number(mes) - 1, Number(dia));
         const nombreDiaSemana = diasNombres[fechaObj.getDay()];
 
-        return profesionales.filter(prof => {
-            const disp = disponibilidadesProfesionales.find(
-                d => d.profesional_id === prof.id && d.dia_semana === nombreDiaSemana
-            );
-            if (!disp) return false;
+        const disp = disponibilidadesProfesionales.find(
+            d => d.profesional_id === profId && d.dia_semana === nombreDiaSemana
+        );
+        if (!disp) return false;
 
-            const horaInicio = disp.hora_inicio.slice(0, 5);
-            const horaFin = disp.hora_fin.slice(0, 5);
-            if (horaStr < horaInicio || horaStr >= horaFin) return false;
+        const horaInicio = disp.hora_inicio ? disp.hora_inicio.slice(0, 5) : '00:00';
+        const horaFin = disp.hora_fin ? disp.hora_fin.slice(0, 5) : '00:00';
+        if (horaStr < horaInicio || horaStr >= horaFin) return false;
 
-            const deLicencia = licenciasProfesionales.some(lic => {
-                if (lic.profesional_id !== prof.id) return false;
-                const fIni = lic.fecha_inicio ? lic.fecha_inicio.split('T')[0] : '';
-                const fFin = lic.fecha_fin ? lic.fecha_fin.split('T')[0] : fIni;
-                return fechaStr >= fIni && fechaStr <= fFin;
-            });
-
-            return !deLicencia;
+        const deLicencia = licenciasProfesionales.some(lic => {
+            if (lic.profesional_id !== profId) return false;
+            const fIni = lic.fecha_inicio ? lic.fecha_inicio.split('T')[0] : '';
+            const fFin = lic.fecha_fin ? lic.fecha_fin.split('T')[0] : fIni;
+            return fechaStr >= fIni && fechaStr <= fFin;
         });
+
+        return !deLicencia;
     };
-
-    const obtenerProfesionalesDisponiblesParaDia = (fechaStr) => {
-        const diasNombres = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-        const [anio, mes, dia] = fechaStr.split('-');
-        const fechaObj = new Date(anio, Number(mes) - 1, Number(dia));
-        const nombreDiaSemana = diasNombres[fechaObj.getDay()];
-
-        return profesionales.filter(prof => {
-            const atiendeDia = disponibilidadesProfesionales.some(
-                d => d.profesional_id === prof.id && d.dia_semana === nombreDiaSemana
-            );
-            if (!atiendeDia) return false;
-
-            const deLicencia = licenciasProfesionales.some(lic => {
-                if (lic.profesional_id !== prof.id) return false;
-                const fIni = lic.fecha_inicio ? lic.fecha_inicio.split('T')[0] : '';
-                const fFin = lic.fecha_fin ? lic.fecha_fin.split('T')[0] : fIni;
-                return fechaStr >= fIni && fechaStr <= fFin;
-            });
-
-            return !deLicencia;
-        });
-    };
-
-    const profesionalesDelDia = obtenerProfesionalesDisponiblesParaDia(fechaGrilla);
 
     const turnosFiltradosListado = turnosCrudos.filter(t => {
         if (!t.pacientes) return false;
@@ -192,7 +186,7 @@ function Turnos() {
 
         const profesionalMatch = filtroProfesionalId ? t.profesionales?.id === filtroProfesionalId : true;
         const turnoFechaStr = t.fecha_hora ? t.fecha_hora.split('T')[0] : '';
-        const hoyStr = new Date().toISOString().split('T')[0];
+        const hoyStr = obtenerFechaLocalHoy();
 
         if (subVistaListado === 'hoy') {
             return turnoFechaStr === hoyStr && profesionalMatch && busquedaMatch;
@@ -202,25 +196,25 @@ function Turnos() {
     });
 
     return (
-        <div className="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-gray-100 max-w-7xl mx-auto space-y-6">
+        <div className="bg-white p-3 sm:p-5 rounded-xl shadow-sm border border-gray-100 max-w-[1600px] mx-auto space-y-5">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h2 className="text-xl sm:text-2xl font-bold text-gray-800">Módulo de Turnos Médicos</h2>
-                    <p className="text-xs sm:text-sm text-gray-500">Agenda con profesionales filtrados según días, horarios, licencias y navegación rápida.</p>
+                    <p className="text-xs sm:text-sm text-gray-500">Todos los profesionales en pantalla y nombres completos de pacientes en cada turno.</p>
                 </div>
 
                 <div className="flex items-center gap-3 w-full sm:w-auto">
                     <div className="flex bg-gray-100 p-1 rounded-xl gap-1">
-                        <button 
-                            onClick={() => setVistaActiva('grilla')} 
+                        <button
+                            onClick={() => setVistaActiva('grilla')}
                             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                                 vistaActiva === 'grilla' ? 'bg-white text-gray-800 shadow-xs' : 'text-gray-500 hover:text-gray-800'
                             }`}
                         >
                             📊 Grilla Interactiva
                         </button>
-                        <button 
-                            onClick={() => setVistaActiva('listado')} 
+                        <button
+                            onClick={() => setVistaActiva('listado')}
                             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                                 vistaActiva === 'listado' ? 'bg-white text-gray-800 shadow-xs' : 'text-gray-500 hover:text-gray-800'
                             }`}
@@ -235,7 +229,7 @@ function Turnos() {
                                 alert('No cuentas con permisos para agendar nuevos turnos.');
                                 return;
                             }
-                            const hoyStr = new Date().toISOString().split('T')[0];
+                            const hoyStr = obtenerFechaLocalHoy();
                             const fechaDefault = fechaGrilla < hoyStr ? hoyStr : fechaGrilla;
                             setFechaSeleccionada(`${fechaDefault}T09:00`);
                             setIsModalNuevoOpen(true);
@@ -248,10 +242,9 @@ function Turnos() {
                 </div>
             </div>
 
-            {/* VISTA 1: GRILLA INTERACTIVA */}
             {vistaActiva === 'grilla' ? (
                 <div className="space-y-4">
-                    <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3 bg-gray-50 p-4 rounded-xl border border-gray-200">
+                    <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3 bg-gray-50 p-3.5 rounded-xl border border-gray-200">
                         <div className="flex flex-wrap items-center gap-2">
                             <button
                                 onClick={() => setModoGrilla('dia')}
@@ -279,7 +272,6 @@ function Turnos() {
                             </button>
                         </div>
 
-                        {/* CONTROLES DE FECHA CON FLECHAS DE NAVEGACIÓN */}
                         <div className="flex items-center gap-2">
                             <span className="text-xs font-bold text-gray-700 uppercase">Referencia Fecha:</span>
                             <div className="flex items-center bg-white border border-gray-300 rounded-xl overflow-hidden shadow-2xs">
@@ -290,7 +282,7 @@ function Turnos() {
                                 >
                                     &larr; Anterior
                                 </button>
-                                <input 
+                                <input
                                     type="date"
                                     value={fechaGrilla}
                                     onChange={(e) => setFechaGrilla(e.target.value)}
@@ -309,45 +301,39 @@ function Turnos() {
 
                     {/* A. VISTA DÍA */}
                     {modoGrilla === 'dia' && (
-                        <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto shadow-sm">
-                            {profesionalesDelDia.length === 0 ? (
+                        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+                            {profesionales.length === 0 ? (
                                 <div className="p-12 text-center text-gray-400 text-sm italic">
-                                    No hay profesionales disponibles programados para atender en esta fecha.
+                                    No hay profesionales registrados para mostrar en la agenda.
                                 </div>
                             ) : (
-                                <table className="w-full border-collapse min-w-[700px]">
+                                <table className="w-full table-fixed border-collapse">
                                     <thead>
                                         <tr className="bg-gray-100 border-b border-gray-200 text-xs font-bold text-gray-700">
-                                            <th className="p-3 border-r border-gray-200 w-24 text-center">Hora</th>
-                                            {profesionalesDelDia.map(prof => (
-                                                <th key={prof.id} className="p-3 border-r border-gray-200 text-center bg-terracota-50/50">
-                                                    <div className="font-bold text-gray-800 text-sm">Dr./a. {prof.nombre} {prof.apellido}</div>
-                                                    <div className="text-[11px] text-terracota-600 font-semibold">{prof.especialidad}</div>
+                                            <th className="p-2 border-r border-gray-200 w-16 sm:w-20 text-center">Hora</th>
+                                            {profesionales.map(prof => (
+                                                <th key={prof.id} className="p-2 border-r border-gray-200 text-center bg-terracota-50/50 break-words">
+                                                    <div className="font-bold text-gray-800 text-xs leading-tight">
+                                                        Dr./a. {prof.nombre} {prof.apellido}
+                                                    </div>
+                                                    <div className="text-[10px] text-terracota-600 font-semibold leading-tight mt-0.5">
+                                                        {prof.especialidad}
+                                                    </div>
                                                 </th>
                                             ))}
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-gray-200 text-xs">
                                         {horasGrilla.map((hora) => {
-                                            const profsDisponiblesEnHora = obtenerProfesionalesDisponiblesParaHora(fechaGrilla, hora);
                                             const esPasado = esHoraPasada(fechaGrilla, hora);
 
                                             return (
                                                 <tr key={hora} className="hover:bg-gray-50/50 transition-colors">
-                                                    <td className="p-3 border-r border-gray-200 font-bold text-gray-500 text-center bg-gray-50">
+                                                    <td className="p-2 border-r border-gray-200 font-bold text-gray-500 text-center bg-gray-50 text-[11px]">
                                                         {hora} hs
                                                     </td>
-                                                    {profesionalesDelDia.map(prof => {
-                                                        const estaDisponibleAhora = profsDisponiblesEnHora.some(p => p.id === prof.id);
-
-                                                        if (!estaDisponibleAhora) {
-                                                            return (
-                                                                <td key={prof.id} className="p-2 border-r border-gray-200 align-middle text-center bg-gray-100/60">
-                                                                    <span className="text-[10px] text-gray-400 font-medium italic">No disponible</span>
-                                                                </td>
-                                                            );
-                                                        }
-
+                                                    {profesionales.map(prof => {
+                                                        const disponibleEnHora = estaProfesionalDisponibleEnHora(prof.id, fechaGrilla, hora);
                                                         const turnosEnFranja = turnosCrudos.filter(t => {
                                                             if (!t.fecha_hora) return false;
                                                             const [fPart, hPart] = t.fecha_hora.split('T');
@@ -356,40 +342,59 @@ function Turnos() {
                                                         });
 
                                                         return (
-                                                            <td key={prof.id} className="p-2 border-r border-gray-200 align-top min-w-[200px]">
-                                                                {esPasado ? (
-                                                                    <div className="h-10 w-full rounded border border-gray-200 bg-gray-50 flex items-center justify-center text-[10px] text-gray-400 italic">
-                                                                        Horario pasado
+                                                            <td
+                                                                key={prof.id}
+                                                                className={`p-1.5 border-r border-gray-200 align-top ${
+                                                                    !disponibleEnHora && turnosEnFranja.length === 0 ? 'bg-gray-100/70 align-middle text-center' : ''
+                                                                }`}
+                                                            >
+                                                                {esPasado && turnosEnFranja.length === 0 ? (
+                                                                    <div className="h-9 w-full rounded border border-gray-200 bg-gray-50 flex items-center justify-center text-[10px] text-gray-400 italic">
+                                                                        Pasado
                                                                     </div>
-                                                                ) : turnosEnFranja.length === 0 ? (
-                                                                    <div 
-                                                                        onClick={() => {
-                                                                            if (!loadingPermisos && !tienePermiso('carga_turnos')) return;
-                                                                            setFechaSeleccionada(`${fechaGrilla}T${hora}`);
-                                                                            setIsModalNuevoOpen(true);
-                                                                        }}
-                                                                        className="h-12 w-full rounded-lg border border-dashed border-gray-200 hover:border-terracota-400 hover:bg-terracota-50/30 transition-all cursor-pointer flex items-center justify-center text-[10px] text-gray-400 font-medium"
-                                                                    >
-                                                                        + Dar turno
-                                                                    </div>
+                                                                ) : !disponibleEnHora && turnosEnFranja.length === 0 ? (
+                                                                    <span className="text-[10px] text-gray-400 font-medium italic">
+                                                                        No disponible
+                                                                    </span>
                                                                 ) : (
-                                                                    <div className="space-y-2">
+                                                                    <div className="space-y-1.5">
+                                                                        {!esPasado && disponibleEnHora && (
+                                                                            <div
+                                                                                onClick={() => {
+                                                                                    if (!loadingPermisos && !tienePermiso('carga_turnos')) return;
+                                                                                    setFechaSeleccionada(`${fechaGrilla}T${hora}`);
+                                                                                    setIsModalNuevoOpen(true);
+                                                                                }}
+                                                                                className="h-9 w-full rounded-lg border border-dashed border-gray-200 hover:border-terracota-400 hover:bg-terracota-50/30 transition-all cursor-pointer flex items-center justify-center text-[10px] text-gray-400 font-medium"
+                                                                            >
+                                                                                + Dar turno
+                                                                            </div>
+                                                                        )}
+
+                                                                        {!disponibleEnHora && turnosEnFranja.length > 0 && (
+                                                                            <div className="text-[9px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 text-center font-medium">
+                                                                                No disponible
+                                                                            </div>
+                                                                        )}
+
                                                                         {turnosEnFranja.map(turno => (
-                                                                            <div 
+                                                                            <div
                                                                                 key={turno.id}
                                                                                 onClick={() => {
                                                                                     setTurnoIdSeleccionado(turno.id);
                                                                                     setIsModalDetalleOpen(true);
                                                                                 }}
-                                                                                className={`p-2.5 rounded-xl border shadow-xs cursor-pointer transition-transform hover:scale-[1.01] ${
+                                                                                className={`p-2 rounded-lg border shadow-2xs cursor-pointer transition-transform hover:scale-[1.01] ${
                                                                                     turno.estado === 'confirmado' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' :
                                                                                     turno.estado === 'cancelado' ? 'bg-red-50 border-red-300 text-red-900' :
                                                                                     'bg-blue-50 border-blue-300 text-blue-900'
                                                                                 }`}
                                                                             >
-                                                                                <div className="font-bold text-xs uppercase flex justify-between items-center">
-                                                                                    <span>👤 {turno.pacientes?.apellido}, {turno.pacientes?.nombre}</span>
-                                                                                    <span className={`text-[9px] px-1.5 py-0.5 rounded uppercase font-bold ${
+                                                                                <div className="font-bold text-[10px] uppercase flex items-start justify-between gap-1">
+                                                                                    <span className="break-words leading-snug">
+                                                                                        👤 {turno.pacientes?.apellido}, {turno.pacientes?.nombre}
+                                                                                    </span>
+                                                                                    <span className={`text-[8px] px-1 py-0.5 rounded uppercase font-bold shrink-0 ${
                                                                                         turno.estado === 'confirmado' ? 'bg-emerald-200 text-emerald-800' :
                                                                                         turno.estado === 'cancelado' ? 'bg-red-200 text-red-800' :
                                                                                         'bg-blue-200 text-blue-800'
@@ -397,12 +402,12 @@ function Turnos() {
                                                                                         {turno.estado}
                                                                                     </span>
                                                                                 </div>
-                                                                                <div className="text-[11px] font-semibold mt-1 text-gray-800 bg-white/80 px-2 py-1 rounded border border-black/5">
+                                                                                <div className="text-[10px] font-semibold mt-1 text-gray-800 bg-white/80 px-1.5 py-0.5 rounded border border-black/5 break-words leading-snug">
                                                                                     🩺 {turno.motivo || 'Consulta general'}
                                                                                 </div>
-                                                                                <div className="text-[10px] text-gray-500 mt-1 flex justify-between">
-                                                                                    <span>DNI: {turno.pacientes?.dni || '-'}</span>
-                                                                                    <span className="text-terracota-600 font-bold hover:underline">Gestionar &rarr;</span>
+                                                                                <div className="text-[9px] text-gray-500 mt-1 flex justify-between items-center gap-1">
+                                                                                    <span className="break-words">DNI: {turno.pacientes?.dni || '-'}</span>
+                                                                                    <span className="text-terracota-600 font-bold hover:underline shrink-0">Ver &rarr;</span>
                                                                                 </div>
                                                                             </div>
                                                                         ))}
@@ -458,7 +463,7 @@ function Turnos() {
                                                     return (
                                                         <td key={diaStr} className="p-2 border-r border-gray-200 align-top min-w-[160px]">
                                                             {!esPasado && (
-                                                                <div 
+                                                                <div
                                                                     onClick={() => {
                                                                         if (!loadingPermisos && !tienePermiso('carga_turnos')) return;
                                                                         setFechaSeleccionada(`${diaStr}T${hora}`);
@@ -473,7 +478,7 @@ function Turnos() {
                                                             {turnosEnDiaHora.length > 0 && (
                                                                 <div className="space-y-1.5">
                                                                     {turnosEnDiaHora.map(turno => (
-                                                                        <div 
+                                                                        <div
                                                                             key={turno.id}
                                                                             onClick={() => {
                                                                                 setTurnoIdSeleccionado(turno.id);
@@ -485,13 +490,13 @@ function Turnos() {
                                                                                 'bg-blue-50 border-blue-200 text-blue-900'
                                                                             }`}
                                                                         >
-                                                                            <div className="font-bold text-[11px] truncate">
+                                                                            <div className="font-bold text-[11px] break-words leading-snug">
                                                                                 👤 {turno.pacientes?.apellido}, {turno.pacientes?.nombre}
                                                                             </div>
-                                                                            <div className="text-[10px] text-gray-700 truncate">
+                                                                            <div className="text-[10px] text-gray-700 break-words leading-snug mt-0.5">
                                                                                 🩺 {turno.motivo || 'Consulta'}
                                                                             </div>
-                                                                            <div className="text-[9px] text-terracota-600 font-semibold truncate">
+                                                                            <div className="text-[9px] text-terracota-600 font-semibold break-words leading-snug mt-0.5">
                                                                                 👨‍⚕️ Dr./a. {turno.profesionales?.apellido || 'N/D'}
                                                                             </div>
                                                                         </div>
@@ -511,9 +516,9 @@ function Turnos() {
 
                     {/* C. VISTA MES */}
                     {modoGrilla === 'mes' && (() => {
-                        const [anio, mes, dia] = fechaGrilla.split('-');
-                        const primerDiaMes = new Date(anio, Number(mes) - 1, 1);
-                        const ultimoDiaMes = new Date(anio, Number(mes), 0);
+                        const [anio, mes] = fechaGrilla.split('-');
+                        const primerDiaMes = new Date(Number(anio), Number(mes) - 1, 1);
+                        const ultimoDiaMes = new Date(Number(anio), Number(mes), 0);
                         const diasEnMes = ultimoDiaMes.getDate();
                         const diaInicioSemana = primerDiaMes.getDay() === 0 ? 6 : primerDiaMes.getDay() - 1;
 
@@ -539,8 +544,8 @@ function Turnos() {
                                         const turnosDelDia = turnosCrudos.filter(t => t.fecha_hora && t.fecha_hora.split('T')[0] === fechaDia);
 
                                         return (
-                                            <div 
-                                                key={fechaDia} 
+                                            <div
+                                                key={fechaDia}
                                                 className="h-32 border border-gray-200 rounded-xl p-2 flex flex-col justify-between bg-white hover:border-terracota-400 transition-all overflow-y-auto"
                                             >
                                                 <div className="flex justify-between items-center text-xs">
@@ -559,15 +564,15 @@ function Turnos() {
 
                                                 <div className="space-y-1 my-1 flex-1 overflow-y-auto pr-0.5">
                                                     {turnosDelDia.slice(0, 2).map(t => (
-                                                        <div 
+                                                        <div
                                                             key={t.id}
                                                             onClick={() => {
                                                                 setTurnoIdSeleccionado(t.id);
                                                                 setIsModalDetalleOpen(true);
                                                             }}
-                                                            className="text-[10px] bg-blue-50 text-blue-900 px-1.5 py-0.5 rounded border border-blue-200 truncate cursor-pointer font-medium"
+                                                            className="text-[10px] bg-blue-50 text-blue-900 px-1.5 py-0.5 rounded border border-blue-200 break-words leading-tight cursor-pointer font-medium"
                                                         >
-                                                            {t.fecha_hora.split('T')[1].substring(0, 5)} - {t.pacientes?.apellido} ({t.motivo || 'Consulta'})
+                                                            {t.fecha_hora.split('T')[1].substring(0, 5)} - {t.pacientes?.apellido}, {t.pacientes?.nombre}
                                                         </div>
                                                     ))}
                                                     {turnosDelDia.length > 2 && (
@@ -591,20 +596,19 @@ function Turnos() {
                     })()}
                 </div>
             ) : (
-                /* VISTA 2: LISTADO GENERAL */
                 <div className="space-y-4">
                     <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3 bg-gray-50 p-4 rounded-xl border border-gray-100">
                         <div className="flex flex-wrap items-center gap-2">
-                            <button 
-                                onClick={() => setSubVistaListado('hoy')} 
+                            <button
+                                onClick={() => setSubVistaListado('hoy')}
                                 className={`px-3 py-2 rounded-lg text-xs font-bold cursor-pointer ${
                                     subVistaListado === 'hoy' ? 'bg-terracota-500 text-white' : 'bg-white text-gray-600 border border-gray-200'
                                 }`}
                             >
                                 TURNOS DE HOY
                             </button>
-                            <button 
-                                onClick={() => setSubVistaListado('todos')} 
+                            <button
+                                onClick={() => setSubVistaListado('todos')}
                                 className={`px-3 py-2 rounded-lg text-xs font-bold cursor-pointer ${
                                     subVistaListado === 'todos' ? 'bg-terracota-500 text-white' : 'bg-white text-gray-600 border border-gray-200'
                                 }`}
@@ -614,7 +618,7 @@ function Turnos() {
                         </div>
 
                         <div className="flex flex-col sm:flex-row items-center gap-2 w-full lg:w-auto">
-                            <select 
+                            <select
                                 value={filtroProfesionalId}
                                 onChange={(e) => setFiltroProfesionalId(e.target.value)}
                                 className="p-2 border border-gray-300 rounded-xl text-xs w-full sm:w-48 focus:ring-2 focus:ring-terracota-500 outline-none bg-white font-medium text-gray-700"
@@ -627,9 +631,9 @@ function Turnos() {
                                 ))}
                             </select>
 
-                            <input 
-                                type="text" 
-                                placeholder="🔍 Buscar por DNI o paciente..." 
+                            <input
+                                type="text"
+                                placeholder="🔍 Buscar por DNI o paciente..."
                                 value={busquedaDni}
                                 onChange={(e) => setBusquedaDni(e.target.value)}
                                 className="p-2 border border-gray-300 rounded-xl text-xs w-full sm:w-56 focus:ring-2 focus:ring-terracota-500 outline-none bg-white"
@@ -659,7 +663,7 @@ function Turnos() {
                                         {turnosFiltradosListado.map((t) => {
                                             const fechaFmt = formatearFecha(t.fecha_hora);
                                             const horaFmt = t.fecha_hora ? t.fecha_hora.split('T')[1]?.substring(0, 5) || '' : '';
-                                            const profNombre = t.profesionales ? `Dr./a. {t.profesionales.nombre} {t.profesionales.apellido}` : 'No asignado';
+                                            const profNombre = t.profesionales ? `Dr./a. ${t.profesionales.nombre} ${t.profesionales.apellido}` : 'No asignado';
                                             return (
                                                 <tr key={t.id} className="hover:bg-gray-50/80 transition-colors">
                                                     <td className="p-4 font-bold text-xs text-gray-800">
@@ -684,7 +688,7 @@ function Turnos() {
                                                         </span>
                                                     </td>
                                                     <td className="p-4 text-center space-x-2">
-                                                        <button 
+                                                        <button
                                                             onClick={() => {
                                                                 setTurnoIdSeleccionado(t.id);
                                                                 setIsModalDetalleOpen(true);
@@ -693,7 +697,7 @@ function Turnos() {
                                                         >
                                                             Gestionar
                                                         </button>
-                                                        <button 
+                                                        <button
                                                             onClick={() => enviarWhatsApp(t)}
                                                             className="bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-[11px] font-bold hover:bg-emerald-600 transition-all uppercase cursor-pointer"
                                                         >
@@ -711,13 +715,12 @@ function Turnos() {
                 </div>
             )}
 
-            {/* MODAL DESPLEGABLE PARA VER TODOS LOS TURNOS DE UN DÍA EN EL MES */}
             {isModalDiaOpen && diaSeleccionadoModal && (
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50">
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg border border-gray-100 overflow-hidden my-auto max-h-[85vh] flex flex-col animate-in fade-in zoom-in duration-200">
                         <div className="px-5 py-4 bg-terracota-500 text-white flex justify-between items-center">
                             <h3 className="text-base font-bold">Turnos del día {formatearFecha(diaSeleccionadoModal)}</h3>
-                            <button 
+                            <button
                                 onClick={() => setIsModalDiaOpen(false)}
                                 className="text-white/80 hover:text-white text-2xl font-bold cursor-pointer"
                             >
@@ -728,7 +731,7 @@ function Turnos() {
                             {turnosCrudos
                                 .filter(t => t.fecha_hora && t.fecha_hora.split('T')[0] === diaSeleccionadoModal)
                                 .map(turno => (
-                                    <div 
+                                    <div
                                         key={turno.id}
                                         onClick={() => {
                                             setIsModalDiaOpen(false);
