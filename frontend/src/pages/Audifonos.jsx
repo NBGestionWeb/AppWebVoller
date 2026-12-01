@@ -30,63 +30,98 @@ const IconoBuscar = () => (
     </svg>
 );
 
+function combinarObservaciones(regDer, regIzq) {
+    const obsDer = (regDer?.observaciones || '').trim();
+    const obsIzq = (regIzq?.observaciones || '').trim();
+    if (obsDer && obsIzq) {
+        return obsDer === obsIzq ? obsDer : `Derecho: ${obsDer} | Izquierdo: ${obsIzq}`;
+    }
+    return obsDer || obsIzq || '';
+}
+
 function agruparAudifonosPorPar(items) {
     const grupos = new Map();
 
     items.forEach((item) => {
         const claveGrupo = [
             item.paciente_id || item.paciente,
-            item.modelo || '',
-            item.tipo_operacion || '',
-            item.modalidad_entrega || '',
-            item.tipo || '',
-            item.fechaEntrega || '',
-            (item.estado || '').toLowerCase()
+            (item.modelo || '').trim().toLowerCase(),
+            (item.tipo_operacion || '').trim().toLowerCase(),
+            (item.modalidad_entrega || '').trim().toLowerCase(),
+            (item.tipo || '').trim().toLowerCase()
         ].join('|');
 
         if (!grupos.has(claveGrupo)) {
-            grupos.set(claveGrupo, [item]);
-        } else {
-            grupos.get(claveGrupo).push(item);
+            grupos.set(claveGrupo, []);
         }
+        grupos.get(claveGrupo).push(item);
     });
 
     const resultado = [];
 
     grupos.forEach((listaGrupo) => {
-        const oidosPresentes = listaGrupo.map(g => (g.oido || '').toLowerCase());
-        const tieneDerecho = oidosPresentes.includes('derecho');
-        const tieneIzquierdo = oidosPresentes.includes('izquierdo');
+        const derechos = listaGrupo.filter(g => (g.oido || '').toLowerCase() === 'derecho');
+        const izquierdos = listaGrupo.filter(g => (g.oido || '').toLowerCase() === 'izquierdo');
+        const otros = listaGrupo.filter(g => {
+            const o = (g.oido || '').toLowerCase();
+            return o !== 'derecho' && o !== 'izquierdo';
+        });
 
-        if (listaGrupo.length >= 2 && tieneDerecho && tieneIzquierdo) {
-            const regDer = listaGrupo.find(g => (g.oido || '').toLowerCase() === 'derecho');
-            const regIzq = listaGrupo.find(g => (g.oido || '').toLowerCase() === 'izquierdo');
-            const principal = regDer || listaGrupo[0];
-            const todosIds = listaGrupo.map(g => g.id);
+        const paresCount = Math.min(derechos.length, izquierdos.length);
+
+        for (let i = 0; i < paresCount; i += 1) {
+            const regDer = derechos[i];
+            const regIzq = izquierdos[i];
+            const principal = regDer || regIzq;
+
+            const estadoDer = (regDer.estado || 'pendiente').toLowerCase();
+            const estadoIzq = (regIzq.estado || 'pendiente').toLowerCase();
+            const estadosUnicos = Array.from(new Set([estadoDer, estadoIzq]));
+
+            const fechaDer = regDer.fechaEntrega || '';
+            const fechaIzq = regIzq.fechaEntrega || '';
 
             resultado.push({
                 ...principal,
                 oido: 'Ambos (Derecho / Izquierdo)',
-                serie: `${regDer?.serie || '-'} / ${regIzq?.serie || '-'}`,
-                serieDerecho: regDer?.serie || '',
-                serieIzquierdo: regIzq?.serie || '',
-                idsAsociados: todosIds,
+                serie: `${regDer.serie || '-'} / ${regIzq.serie || '-'}`,
+                serieDerecho: regDer.serie || '',
+                serieIzquierdo: regIzq.serie || '',
+                fechaEntrega: fechaDer || fechaIzq,
+                fechaEntregaDerecho: fechaDer,
+                fechaEntregaIzquierdo: fechaIzq,
+                estado: estadosUnicos.length === 1 ? estadosUnicos[0] : `${estadoDer} / ${estadoIzq}`,
+                estadosAsociados: estadosUnicos,
+                idsAsociados: [regDer.id, regIzq.id],
+                observaciones: combinarObservaciones(regDer, regIzq),
                 reparaciones: [
-                    ...(Array.isArray(regDer?.reparaciones) ? regDer.reparaciones : []),
-                    ...(Array.isArray(regIzq?.reparaciones) ? regIzq.reparaciones : [])
+                    ...(Array.isArray(regDer.reparaciones) ? regDer.reparaciones : []),
+                    ...(Array.isArray(regIzq.reparaciones) ? regIzq.reparaciones : [])
                 ]
             });
-        } else {
-            listaGrupo.forEach((unico) => {
-                resultado.push({
-                    ...unico,
-                    idsAsociados: [unico.id]
-                });
-            });
         }
+
+        const sobrantes = [
+            ...derechos.slice(paresCount),
+            ...izquierdos.slice(paresCount),
+            ...otros
+        ];
+
+        sobrantes.forEach((unico) => {
+            const est = (unico.estado || 'pendiente').toLowerCase();
+            resultado.push({
+                ...unico,
+                estadosAsociados: [est],
+                idsAsociados: [unico.id]
+            });
+        });
     });
 
-    return resultado;
+    return resultado.sort((a, b) => {
+        const fechaA = new Date(a.created_at || 0).getTime();
+        const fechaB = new Date(b.created_at || 0).getTime();
+        return fechaB - fechaA;
+    });
 }
 
 const Audifonos = () => {
@@ -139,6 +174,18 @@ const Audifonos = () => {
             return `${dia}/${mes}/${anio}`;
         }
         return fechaStr;
+    };
+
+    const formatearFechaItem = (item) => {
+        if (item.fechaEntregaDerecho || item.fechaEntregaIzquierdo) {
+            const fDer = formatearFecha(item.fechaEntregaDerecho);
+            const fIzq = formatearFecha(item.fechaEntregaIzquierdo);
+            if (fDer && fIzq && fDer !== fIzq) {
+                return `${fDer} / ${fIzq}`;
+            }
+            return fDer || fIzq;
+        }
+        return formatearFecha(item.fechaEntrega);
     };
 
     const handleEditClick = (audifono) => {
@@ -239,6 +286,7 @@ const Audifonos = () => {
             tipo: nuevoAudifono.tipo,
             estado: estadoNormalizado,
             fecha_entrega: fechaIso,
+            observaciones: nuevoAudifono.observaciones || null,
             reparaciones: nuevoAudifono.reparaciones || []
         };
 
@@ -247,23 +295,42 @@ const Audifonos = () => {
                 ? audifonoAEditar.idsAsociados
                 : [audifonoAEditar.id];
 
-            if (idsEdit.length > 1 && oidoNormalizado === 'ambos' && (nuevoAudifono.serieDerecho || nuevoAudifono.serieIzquierdo)) {
-                const [id1, id2] = idsEdit;
-                const res1 = await supabase
-                    .from('audifonos')
-                    .update({ ...baseRegistro, oido: 'derecho', serie: (nuevoAudifono.serieDerecho || '').trim() })
-                    .eq('id', id1)
-                    .select();
-                const res2 = await supabase
-                    .from('audifonos')
-                    .update({ ...baseRegistro, oido: 'izquierdo', serie: (nuevoAudifono.serieIzquierdo || '').trim() })
-                    .eq('id', id2)
-                    .select();
+            if (oidoNormalizado === 'ambos' && (nuevoAudifono.serieDerecho || nuevoAudifono.serieIzquierdo)) {
+                if (idsEdit.length > 1) {
+                    const [id1, id2] = idsEdit;
+                    const res1 = await supabase
+                        .from('audifonos')
+                        .update({ ...baseRegistro, oido: 'derecho', serie: (nuevoAudifono.serieDerecho || '').trim() })
+                        .eq('id', id1)
+                        .select();
+                    const res2 = await supabase
+                        .from('audifonos')
+                        .update({ ...baseRegistro, oido: 'izquierdo', serie: (nuevoAudifono.serieIzquierdo || '').trim() })
+                        .eq('id', id2)
+                        .select();
 
-                if (res1.error || res2.error) {
-                    const msg = res1.error?.message || res2.error?.message;
-                    Swal.fire('Error', `No se pudo actualizar el registro: ${msg}`, 'error');
-                    return false;
+                    if (res1.error || res2.error) {
+                        const msg = res1.error?.message || res2.error?.message;
+                        Swal.fire('Error', `No se pudo actualizar el registro: ${msg}`, 'error');
+                        return false;
+                    }
+                } else {
+                    const resUpd = await supabase
+                        .from('audifonos')
+                        .update({ ...baseRegistro, oido: 'derecho', serie: (nuevoAudifono.serieDerecho || '').trim() })
+                        .eq('id', audifonoAEditar.id)
+                        .select();
+
+                    const resIns = await supabase
+                        .from('audifonos')
+                        .insert([{ ...baseRegistro, oido: 'izquierdo', serie: (nuevoAudifono.serieIzquierdo || '').trim() }])
+                        .select();
+
+                    if (resUpd.error || resIns.error) {
+                        const msg = resUpd.error?.message || resIns.error?.message;
+                        Swal.fire('Error', `No se pudo actualizar el registro: ${msg}`, 'error');
+                        return false;
+                    }
                 }
             } else {
                 const { data, error } = await supabase
@@ -332,9 +399,14 @@ const Audifonos = () => {
     const terminoBusqueda = busquedaPaciente.trim().toLowerCase();
 
     const audifonosFiltrados = audifonos.filter((a) => {
+        const filtroLower = filtroEstado.toLowerCase();
+        const estadosItem = Array.isArray(a.estadosAsociados) && a.estadosAsociados.length > 0
+            ? a.estadosAsociados
+            : [(a.estado || '').toLowerCase()];
+
         const coincideEstado = filtroEstado === 'Todos'
             ? true
-            : Boolean(a.estado && a.estado.toLowerCase() === filtroEstado.toLowerCase());
+            : estadosItem.includes(filtroLower);
 
         if (!coincideEstado) return false;
         if (!terminoBusqueda) return true;
@@ -354,6 +426,9 @@ const Audifonos = () => {
 
     const getBadgeEstado = (estado) => {
         const estadoLower = estado ? estado.toLowerCase() : '';
+        if (estadoLower.includes('/')) {
+            return 'bg-purple-50 text-purple-700 border-purple-200';
+        }
         switch (estadoLower) {
             case 'pendiente':
                 return 'bg-amber-50 text-amber-700 border-amber-200';
@@ -536,7 +611,7 @@ const Audifonos = () => {
                                                 </div>
                                             </td>
                                             <td className="py-4 px-6 text-gray-600">{item.oido}</td>
-                                            <td className="py-4 px-6 text-gray-600">{formatearFecha(item.fechaEntrega)}</td>
+                                            <td className="py-4 px-6 text-gray-600">{formatearFechaItem(item)}</td>
                                             <td className="py-4 px-6">
                                                 <span className={`px-2.5 py-1 rounded-full text-xs font-medium border capitalize ${getBadgeEstado(item.estado)}`}>
                                                     {item.estado}
@@ -647,12 +722,19 @@ const Audifonos = () => {
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
                                     <span className="text-[10px] font-bold text-gray-400 uppercase">Fecha de Registro</span>
-                                    <p className="font-medium text-gray-800">{formatearFecha(audifonoSeleccionado.fechaEntrega) || 'No especificada'}</p>
+                                    <p className="font-medium text-gray-800">{formatearFechaItem(audifonoSeleccionado) || 'No especificada'}</p>
                                 </div>
                                 <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
                                     <span className="text-[10px] font-bold text-gray-400 uppercase">Estado Actual</span>
                                     <p className="font-medium capitalize text-gray-800">{audifonoSeleccionado.estado}</p>
                                 </div>
+                            </div>
+
+                            <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-1">
+                                <span className="text-[10px] font-bold text-gray-400 uppercase block">Observaciones</span>
+                                <p className="text-gray-700 text-xs whitespace-pre-line">
+                                    {audifonoSeleccionado.observaciones || 'Sin observaciones registradas.'}
+                                </p>
                             </div>
 
                             <div className="border-t border-gray-200 pt-3 space-y-2">

@@ -233,6 +233,7 @@ const ModalAudifono = ({ isOpen, onClose, onSave, audifonoAEditar }) => {
                 serieIzquierdo: formData.serieIzquierdo.trim(),
                 oido: formData.oido ? formData.oido.toLowerCase() : '',
                 estado: formData.estado ? String(formData.estado).toLowerCase().trim() : 'pendiente',
+                observaciones: (formData.observaciones || '').trim(),
                 paciente: pacienteSeleccionado || busqueda,
                 reparaciones
             });
@@ -375,7 +376,7 @@ const ModalAudifono = ({ isOpen, onClose, onSave, audifonoAEditar }) => {
                                         <option value="">Seleccionar tipo...</option>
                                         <option value="RIC">RIC</option>
                                         <option value="BTE">BTE</option>
-                                        <option value="ITE">ITE</option>
+                                        <option value="ITC">ITC</option>
                                         <option value="CIC">CIC</option>
                                         <option value="Cargador">Cargador</option>
                                     </select>
@@ -507,6 +508,18 @@ const ModalAudifono = ({ isOpen, onClose, onSave, audifonoAEditar }) => {
                                         <option value="entregado">Entregado</option>
                                     </select>
                                 </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Observaciones</label>
+                                <textarea
+                                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-terracota-500 text-sm"
+                                    name="observaciones"
+                                    value={formData.observaciones}
+                                    onChange={handleChange}
+                                    rows="2"
+                                    placeholder="..."
+                                ></textarea>
                             </div>
                         </div>
 

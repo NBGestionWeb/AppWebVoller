@@ -30,7 +30,7 @@ function extraerListaPdfs(datosAudiologia) {
     return rutas;
 }
 
-function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
+function ModalHistoriaClinica({ isOpen, onClose, paciente, onVerAudifono }) {
     const { tienePermiso, loadingPermisos } = usePermisos();
 
     const [historias, setHistorias] = useState([]);
@@ -38,6 +38,7 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
     const [audifonosPaciente, setAudifonosPaciente] = useState([]);
     const [audifonosInfo, setAudifonosInfo] = useState(null);
     const [mostrarDetalleAudifonos, setMostrarDetalleAudifonos] = useState(false);
+    const [audifonoDetalleSeleccionado, setAudifonoDetalleSeleccionado] = useState(null);
     const [laboratorioCount, setLaboratorioCount] = useState(0);
 
     const [loading, setLoading] = useState(false);
@@ -71,6 +72,7 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
             cargarProfesionales();
             cargarDatosPacienteAdicionales();
             setMostrarDetalleAudifonos(false);
+            setAudifonoDetalleSeleccionado(null);
             setVista('lista');
             limpiarFormulario();
         }
@@ -172,6 +174,18 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
         } catch (err) {
             console.error('Error al cargar datos adicionales del paciente:', err.message);
         }
+    };
+
+    const handleVerCargaCompleta = (aud) => {
+        if (onVerAudifono) {
+            onVerAudifono({
+                ...aud,
+                paciente: `${paciente.apellido} ${paciente.nombre}`.trim(),
+                fechaEntrega: aud.fecha_entrega ? aud.fecha_entrega.split('T')[0] : ''
+            });
+            return;
+        }
+        setAudifonoDetalleSeleccionado(aud);
     };
 
     const handleChange = (e) => {
@@ -424,6 +438,81 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                     </div>
                 )}
 
+                {audifonoDetalleSeleccionado && (
+                    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+                        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-gray-100 my-auto">
+                            <div className="flex justify-between items-center px-5 py-4 border-b border-gray-100 bg-terracota-500 text-white">
+                                <h4 className="text-base font-bold">Detalle del Dispositivo / Audífono</h4>
+                                <button
+                                    type="button"
+                                    onClick={() => setAudifonoDetalleSeleccionado(null)}
+                                    className="text-white/80 hover:text-white font-bold text-xl cursor-pointer"
+                                >
+                                    &times;
+                                </button>
+                            </div>
+                            <div className="p-5 space-y-3 max-h-[70vh] overflow-y-auto text-xs">
+                                <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                    <span className="text-[10px] font-bold text-gray-400 uppercase block">Paciente Asignado</span>
+                                    <p className="font-semibold text-gray-800 text-sm">{paciente.nombre} {paciente.apellido}</p>
+                                </div>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Modelo / Marca</span>
+                                        <p className="font-medium text-gray-800">{audifonoDetalleSeleccionado.modelo}</p>
+                                    </div>
+                                    <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Tipo de Operación</span>
+                                        <p className="font-medium text-terracota-600">
+                                            {audifonoDetalleSeleccionado.tipo_operacion}
+                                            {audifonoDetalleSeleccionado.modalidad_entrega ? ` (${audifonoDetalleSeleccionado.modalidad_entrega})` : ''}
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-3 gap-3">
+                                    <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Tipo</span>
+                                        <p className="font-medium text-gray-800">{audifonoDetalleSeleccionado.tipo}</p>
+                                    </div>
+                                    <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Nº de Serie</span>
+                                        <p className="font-mono text-gray-800">{audifonoDetalleSeleccionado.serie}</p>
+                                    </div>
+                                    <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Oído</span>
+                                        <p className="font-medium text-gray-800 capitalize">{audifonoDetalleSeleccionado.oido}</p>
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Fecha</span>
+                                        <p className="font-medium text-gray-800">{formatearFechaCorta(audifonoDetalleSeleccionado.fecha_entrega || audifonoDetalleSeleccionado.created_at)}</p>
+                                    </div>
+                                    <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Estado</span>
+                                        <p className="font-medium text-gray-800 capitalize">{audifonoDetalleSeleccionado.estado}</p>
+                                    </div>
+                                </div>
+                                <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                    <span className="text-[10px] font-bold text-gray-400 uppercase block">Observaciones</span>
+                                    <p className="text-gray-700 whitespace-pre-line">
+                                        {audifonoDetalleSeleccionado.observaciones || 'Sin observaciones registradas.'}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="bg-gray-50 px-5 py-3 border-t border-gray-100 flex justify-end">
+                                <button
+                                    type="button"
+                                    onClick={() => setAudifonoDetalleSeleccionado(null)}
+                                    className="bg-gray-800 hover:bg-gray-700 text-white px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                                >
+                                    Cerrar
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
                 <div className="bg-terracota-500 px-4 sm:px-6 py-3.5 sm:py-4 flex justify-between items-center text-white shrink-0">
                     <div>
                         <h3 className="text-base sm:text-lg font-bold">Historia Clínica - Paciente</h3>
@@ -440,7 +529,6 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
 
                 <div className="p-4 sm:p-6 overflow-y-auto text-sm flex-1 space-y-5">
 
-                    {/* Tarjeta de Resumen General del Paciente */}
                     <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
                         <div className="space-y-1">
                             <span className="font-bold text-gray-400 uppercase text-[10px] block">Estado de Audífonos</span>
@@ -499,54 +587,89 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                             </div>
 
                             <div className="space-y-3">
-                                {audifonosPaciente.map((aud, idx) => (
-                                    <div key={aud.id || idx} className="bg-white border border-gray-200 rounded-xl p-3.5 space-y-2 shadow-2xs">
-                                        <div className="flex flex-wrap justify-between items-start gap-2">
-                                            <div>
-                                                <p className="font-bold text-gray-800 text-sm">{aud.modelo || 'Modelo no especificado'}</p>
-                                                <p className="text-[11px] text-gray-600">
-                                                    Tipo: <span className="font-semibold">{aud.tipo || '-'}</span> | Serie: <span className="font-mono">{aud.serie || '-'}</span> | Oído: <span className="capitalize">{aud.oido || '-'}</span>
-                                                </p>
-                                            </div>
-                                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold capitalize bg-gray-100 text-gray-700 border border-gray-200">
-                                                {aud.estado || 'pendiente'}
-                                            </span>
-                                        </div>
+                                {audifonosPaciente.map((aud, idx) => {
+                                    const fechaRef = aud.fecha_entrega || aud.created_at || '';
+                                    const fechaMasReciente = audifonosPaciente[0]?.fecha_entrega || audifonosPaciente[0]?.created_at || '';
+                                    const esMasReciente =
+                                        idx === 0 ||
+                                        (fechaRef && fechaMasReciente && String(fechaRef).split('T')[0] === String(fechaMasReciente).split('T')[0]);
 
-                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-gray-600 pt-1 border-t border-gray-100">
-                                            <div>
-                                                <span className="text-gray-400">Operación: </span>
-                                                <span className="font-semibold text-terracota-600">{aud.tipo_operacion || '-'}</span>
-                                            </div>
-                                            <div>
-                                                <span className="text-gray-400">Modalidad: </span>
-                                                <span className="font-medium text-gray-800">{aud.modalidad_entrega || 'Particular'}</span>
-                                            </div>
-                                            <div>
-                                                <span className="text-gray-400">Fecha: </span>
-                                                <span className="font-medium text-gray-800">{formatearFechaCorta(aud.fecha_entrega || aud.created_at)}</span>
-                                            </div>
-                                        </div>
-
-                                        {Array.isArray(aud.reparaciones) && aud.reparaciones.length > 0 && (
-                                            <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-2.5 space-y-1.5 mt-2">
-                                                <p className="font-bold text-amber-900 text-[11px]">
-                                                    Historial de Laboratorio / Envíos ({aud.reparaciones.length})
-                                                </p>
-                                                {aud.reparaciones.map((rep, rIdx) => (
-                                                    <div key={rIdx} className="text-[11px] text-gray-700 border-t border-amber-200/60 pt-1.5 first:border-t-0 first:pt-0">
-                                                        <span className="font-semibold">#{rIdx + 1}</span> — Envío: {formatearFechaCorta(rep.fecha_envio)} | Devolución: {rep.fecha_devolucion ? formatearFechaCorta(rep.fecha_devolucion) : 'Pendiente'} | {rep.informe || 'Sin informe'} {rep.costo ? `($${rep.costo})` : ''}
+                                    return (
+                                        <div
+                                            key={aud.id || idx}
+                                            className={`bg-white border rounded-xl p-3.5 space-y-2 shadow-2xs ${
+                                                esMasReciente ? 'border-emerald-300 ring-1 ring-emerald-200/60' : 'border-gray-200'
+                                            }`}
+                                        >
+                                            <div className="flex flex-wrap justify-between items-start gap-2">
+                                                <div>
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <p className="font-bold text-gray-800 text-sm">{aud.modelo || 'Modelo no especificado'}</p>
+                                                        {esMasReciente && (
+                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                                                Más reciente
+                                                            </span>
+                                                        )}
                                                     </div>
-                                                ))}
+                                                    <p className="text-[11px] text-gray-600">
+                                                        Tipo: <span className="font-semibold">{aud.tipo || '-'}</span> | Serie: <span className="font-mono">{aud.serie || '-'}</span> | Oído: <span className="capitalize">{aud.oido || '-'}</span>
+                                                    </p>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold capitalize bg-gray-100 text-gray-700 border border-gray-200">
+                                                        {aud.estado || 'pendiente'}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleVerCargaCompleta(aud)}
+                                                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-terracota-50 text-terracota-700 border border-terracota-200 hover:bg-terracota-100 cursor-pointer"
+                                                    >
+                                                        Ver detalle
+                                                    </button>
+                                                </div>
                                             </div>
-                                        )}
-                                    </div>
-                                ))}
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-gray-600 pt-1 border-t border-gray-100">
+                                                <div>
+                                                    <span className="text-gray-400">Operación: </span>
+                                                    <span className="font-semibold text-terracota-600">{aud.tipo_operacion || '-'}</span>
+                                                </div>
+                                                <div>
+                                                    <span className="text-gray-400">Modalidad: </span>
+                                                    <span className="font-medium text-gray-800">{aud.modalidad_entrega || 'Particular'}</span>
+                                                </div>
+                                                <div>
+                                                    <span className="text-gray-400">Fecha: </span>
+                                                    <span className="font-medium text-gray-800">{formatearFechaCorta(aud.fecha_entrega || aud.created_at)}</span>
+                                                </div>
+                                            </div>
+
+                                            {aud.observaciones && (
+                                                <div className="bg-gray-50 border border-gray-200/80 rounded-lg p-2 text-[11px] text-gray-700">
+                                                    <span className="font-semibold text-gray-500">Observaciones: </span>
+                                                    {aud.observaciones}
+                                                </div>
+                                            )}
+
+                                            {Array.isArray(aud.reparaciones) && aud.reparaciones.length > 0 && (
+                                                <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-2.5 space-y-1.5 mt-2">
+                                                    <p className="font-bold text-amber-900 text-[11px]">
+                                                        Historial de Laboratorio / Envíos ({aud.reparaciones.length})
+                                                    </p>
+                                                    {aud.reparaciones.map((rep, rIdx) => (
+                                                        <div key={rIdx} className="text-[11px] text-gray-700 border-t border-amber-200/60 pt-1.5 first:border-t-0 first:pt-0">
+                                                            <span className="font-semibold">#{rIdx + 1}</span> — Envío: {formatearFechaCorta(rep.fecha_envio)} | Devolución: {rep.fecha_devolucion ? formatearFechaCorta(rep.fecha_devolucion) : 'Pendiente'} | {rep.informe || 'Sin informe'} {rep.costo ? `($${rep.costo})` : ''}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
                     )}
 
-                    {/* Barra de Navegación Interna y Filtros por Rango de Fechas */}
                     <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center pb-2 gap-3 border-b border-gray-100">
                         <div className="flex flex-wrap gap-2 w-full lg:w-auto">
                             <button
@@ -608,7 +731,6 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                         )}
                     </div>
 
-                    {/* VISTA 1: LISTADO */}
                     {vista === 'lista' && (
                         <div>
                             {loading ? (
@@ -740,7 +862,6 @@ function ModalHistoriaClinica({ isOpen, onClose, paciente }) {
                         </div>
                     )}
 
-                    {/* VISTA 2: NUEVO / EDITAR CONSULTA */}
                     {vista === 'nuevo' && (
                         <form onSubmit={handleSubmit} className="space-y-5">
                             {error && (
